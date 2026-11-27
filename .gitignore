@@ -14,3 +14,6 @@ coverage.json
 .DS_Store
 .vscode/
 .idea/
+
+# 解压后的训练数据（原始压缩包 train.csv.zip 已入库）
+data/
