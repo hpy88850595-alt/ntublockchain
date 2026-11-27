@@ -1,0 +1,159 @@
+"""新鲜度对齐的滚动验证：24 个 30 天折，每折训练截至该折开始（与测试期一致：测试 30 天，模型训练到测试开始）。
+
+同一个模型还会预测其后第 2、3 个 30 天窗口（模型"年龄" 1 / 2 个月），用来量化模型过期的损失，
+相当于旧的 90 天折方案，无需额外训练。
+第 24 折 = 测试期（全量训练）。
+
+每折结果写入 outputs/fresh/fold_XX.parquet，可断点续跑。
+用法: python btc_model/fresh_cv.py [--folds 0-24]
+"""
+import argparse, os, sys, time
+import numpy as np, pandas as pd
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from btc_model.features import load_ohlcv, base_features, mtf_features, fit_hmm, hmm_filter
+from btc_model.es_vn import es_vn_features, sigma
+
+TRAIN_START = "2018-01-01"
+TEST_START = pd.Timestamp("2026-10-16 03:15")
+N_FOLDS, FOLD_DAYS, MAX_AGE = 24, 30, 2
+EMBARGO = pd.Timedelta("1h")
+HALF_LIFE_DAYS = 365
+HMM_FIT_END = "2024-01-01"   # 早于第一个验证折 (2024-10)
+OUT = "outputs"
+
+
+def fold_start(k):
+    return TEST_START - pd.Timedelta(days=FOLD_DAYS * (N_FOLDS - k))
+
+
+def load(cache=f"{OUT}/features_esvn.parquet"):
+    if os.path.exists(cache):
+        return pd.read_parquet(cache)
+    df = load_ohlcv("data/train.csv", "test.csv")
+    df = df[df.Timestamp >= "2017-01-01"].reset_index(drop=True)
+    params = fit_hmm(df, fit_end=HMM_FIT_END)
+    b = base_features(df)
+    parts = [df[["Timestamp", "Target"]], b, mtf_features(df), hmm_filter(df, params), es_vn_features(df, b)]
+    out = pd.concat(parts, axis=1)
+    out["sigma"] = sigma(df).values
+    out["is_test"] = (df.Timestamp >= TEST_START).values
+    out = out[out.Timestamp >= TRAIN_START].reset_index(drop=True)
+    os.makedirs(OUT, exist_ok=True)
+    out.to_parquet(cache)
+    return out
+
+
+def feature_sets(cols):
+    base = cols[:87]
+    full = cols[:118]
+    esvn = cols[118:156]
+    return {"base": base, "full": full, "base_esvn": base + esvn, "all": full + esvn}
+
+
+# name: (算法, 因子集, 目标是否波动率归一, 参数)
+MODELS = {
+    "lgb_esvn": ("lgb", "base_esvn", True, dict(iters=200, seeds=3)),
+    "cat_base": ("cat", "base", False, dict(iters=400, seeds=1)),
+    "cat_full": ("cat", "full", False, dict(iters=400, seeds=1)),
+    "cat_esvn": ("cat", "all", True, dict(iters=400, seeds=1)),
+    "ridge_esvn": ("ridge", "base_esvn", True, dict(alpha=3000.0)),
+}
+
+
+def time_weights(ts, end):
+    age = (end - ts).dt.total_seconds().values / 86400
+    return np.power(0.5, age / HALF_LIFE_DAYS)
+
+
+def fit_predict(algo, Xtr, ytr, wtr, Xtes, hp):
+    s = ytr.std()
+    yz = ytr / s
+    if algo == "lgb":
+        import lightgbm as lgb
+        out = [np.zeros(len(x)) for x in Xtes]
+        for seed in range(hp["seeds"]):
+            params = dict(objective="huber", alpha=1.0, learning_rate=0.03, num_leaves=31,
+                          min_data_in_leaf=500, feature_fraction=0.7, bagging_fraction=0.7,
+                          bagging_freq=1, lambda_l2=10.0, verbose=-1, seed=seed, num_threads=4)
+            bst = lgb.train(params, lgb.Dataset(Xtr, yz, weight=wtr), num_boost_round=hp["iters"])
+            for i, x in enumerate(Xtes):
+                out[i] += bst.predict(x) / hp["seeds"]
+    elif algo == "cat":
+        from catboost import CatBoostRegressor
+        out = [np.zeros(len(x)) for x in Xtes]
+        for seed in range(hp["seeds"]):
+            m = CatBoostRegressor(loss_function="Huber:delta=1.0", iterations=hp["iters"], learning_rate=0.05,
+                                  depth=6, l2_leaf_reg=10, random_seed=seed, verbose=0, thread_count=4)
+            m.fit(Xtr, yz, sample_weight=wtr)
+            for i, x in enumerate(Xtes):
+                out[i] += m.predict(x) / hp["seeds"]
+    else:  # ridge：训练集分位数截尾 + 标准化，NaN → 0
+        from sklearn.linear_model import Ridge
+        lo, hi = np.nanquantile(Xtr, 0.01, axis=0), np.nanquantile(Xtr, 0.99, axis=0)
+        def prep(x, mu=None, sd=None):
+            x = np.clip(x, lo, hi)
+            if mu is None:
+                mu, sd = np.nanmean(x, 0), np.nanstd(x, 0) + 1e-9
+            return np.nan_to_num((x - mu) / sd), mu, sd
+        Z, mu, sd = prep(Xtr)
+        m = Ridge(alpha=hp["alpha"]).fit(Z, np.clip(yz, -5, 5), sample_weight=wtr)
+        out = [m.predict(prep(x, mu, sd)[0]) for x in Xtes]
+    return [o * s for o in out]
+
+
+def run_fold(d, k, sets):
+    lab = d.Target.notna() & ~d.is_test
+    ts = d.Timestamp
+    vs = fold_start(k)
+    tr = (lab & (ts < vs - EMBARGO)).values
+    evals = []  # (age, mask)
+    for age in range(MAX_AGE + 1):
+        if k == N_FOLDS and age > 0:
+            break
+        s = fold_start(k + age)
+        if k + age > N_FOLDS:
+            break
+        m = (d.is_test if k + age == N_FOLDS else ((ts >= s) & (ts < s + pd.Timedelta(days=FOLD_DAYS)))).values
+        evals.append((age, m))
+    sg = d.sigma.values
+    y = d.Target.values
+    w = time_weights(ts[tr], vs)
+    rows = []
+    for name, (algo, fs, vn, hp) in MODELS.items():
+        t0 = time.time()
+        cols = sets[fs]
+        ytr = y[tr] / sg[tr] if vn else y[tr]
+        if vn:
+            ytr = np.clip(ytr, -10, 10)
+        X = d[cols].values
+        preds = fit_predict(algo, X[tr], ytr, w, [X[m] for _, m in evals], hp)
+        for (age, m), p in zip(evals, preds):
+            pz = p if vn else p / sg[m]   # 统一存到 z 空间
+            rows.append(pd.DataFrame({"model": name, "fold": k, "age": age, "Timestamp": ts[m].values,
+                                      "pred_z": pz, "sigma": sg[m], "y": y[m]}))
+        r0 = rows[-len(evals)]
+        msg = f"{np.corrcoef(r0.pred_z * r0.sigma, r0.y)[0, 1]:+.4f}" if k < N_FOLDS else "test"
+        print(f"  fold {k:2d} {vs.date()} {name:11s} age0 σ¹ pearson={msg} ({time.time()-t0:.0f}s)", flush=True)
+    return pd.concat(rows, ignore_index=True)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--folds", default=f"0-{N_FOLDS}")
+    a, b = map(int, ap.parse_args().folds.split("-"))
+    d = load()
+    meta = {"Timestamp", "Target", "is_test", "sigma"}
+    cols = [c for c in d.columns if c not in meta]
+    assert len(cols) == 156, len(cols)
+    sets = feature_sets(cols)
+    os.makedirs(f"{OUT}/fresh", exist_ok=True)
+    for k in range(a, b + 1):
+        path = f"{OUT}/fresh/fold_{k:02d}.parquet"
+        if os.path.exists(path):
+            continue
+        run_fold(d, k, sets).to_parquet(path)
+
+
+if __name__ == "__main__":
+    main()
