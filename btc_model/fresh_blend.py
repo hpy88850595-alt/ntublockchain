@@ -97,6 +97,20 @@ for i, r in tab.head(15).iterrows():
     P(f"| {i+1} | {r.combo} | {r.p} | {r.sel_mean:+.4f} | {r.sel_std:.4f} | {r.sel_mms:+.4f} | {r.sel_pos}/18 | "
       f"{r.conf_mean:+.4f} | {r.conf_pos}/6 | {r.all_mean:+.4f} | {r.top1pct_share:.1%} |")
 
+# ---------------------------------------------------------------- 3b. σ 幂次稳健性（选中组合）
+P(f"\n## 3b. σ 幂次稳健性：{tab.iloc[0].combo}\n")
+P("去 top1%|y| = 每折去掉 |收益| 最大的 1% K 线后再算 Pearson，检验 p 的优势是否只来自极端行情。\n")
+P("| p | 选择集 mean | 选择集中位数 | 确认集 mean | 确认集 去top1%|y| | 全 24 折 去top1%|y| |")
+P("|---|---|---|---|---|---|")
+_c = tab.iloc[0].combo.split("+")
+for p in POWERS:
+    b = wide.assign(b=wide[_c].mean(axis=1) * wide.sigma ** p)
+    f = gcorr(b, "fold", lambda x: x.b)
+    t = pd.Series({k: corr(g.b[g.y.abs() < g.y.abs().quantile(.99)], g.y[g.y.abs() < g.y.abs().quantile(.99)])
+                   for k, g in b.groupby("fold")})
+    P(f"| {p} | {f[f.index.isin(SEL)].mean():+.4f} | {f[f.index.isin(SEL)].median():+.4f} | {f[f.index.isin(CONF)].mean():+.4f} | "
+      f"{t[t.index.isin(CONF)].mean():+.4f} | {t.mean():+.4f} |")
+
 # ---------------------------------------------------------------- 4. 提交
 test = R[R.fold == 24]
 tw = test.pivot_table(index="Timestamp", columns="model", values="pred_z")
@@ -108,7 +122,8 @@ assert len(tw) == len(ref) and (tw.index.values == ref.Timestamp.values).all()
 best = tab.iloc[0]
 best_p1 = tab[tab.p == 1.0].iloc[0]
 all5 = tab[(tab.combo == "+".join(MODELS))].sort_values("sel_mms", ascending=False).iloc[0]
-picks = {"fresh_selected": best, "fresh_best_p1": best_p1, "fresh_all5": all5}
+robust = tab[(tab.combo == best.combo) & (tab.p == 1.0)].iloc[0]   # 同组合、p=1：去极端K线后更稳
+picks = {"fresh_selected": best, "fresh_robust_p1": robust, "fresh_best_p1": best_p1, "fresh_all5": all5}
 os.makedirs("submissions", exist_ok=True)
 P("\n## 4. 生成的提交文件\n")
 P("| 文件 | 组合 | p | 选择集 mean−std | 确认集 mean | 测试期预测 top1% 占比 |")
