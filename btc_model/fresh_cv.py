@@ -72,7 +72,7 @@ def fit_predict(algo, Xtr, ytr, wtr, Xtes, hp):
     if algo == "lgb":
         import lightgbm as lgb
         out = [np.zeros(len(x)) for x in Xtes]
-        for seed in range(hp["seeds"]):
+        for seed in range(hp.get("seed_offset", 0), hp.get("seed_offset", 0) + hp["seeds"]):
             params = dict(objective="huber", alpha=1.0, learning_rate=0.03, num_leaves=31,
                           min_data_in_leaf=500, feature_fraction=0.7, bagging_fraction=0.7,
                           bagging_freq=1, lambda_l2=10.0, verbose=-1, seed=seed, num_threads=4)
@@ -82,7 +82,7 @@ def fit_predict(algo, Xtr, ytr, wtr, Xtes, hp):
     elif algo == "cat":
         from catboost import CatBoostRegressor
         out = [np.zeros(len(x)) for x in Xtes]
-        for seed in range(hp["seeds"]):
+        for seed in range(hp.get("seed_offset", 0), hp.get("seed_offset", 0) + hp["seeds"]):
             m = CatBoostRegressor(loss_function="Huber:delta=1.0", iterations=hp["iters"], learning_rate=0.05,
                                   depth=6, l2_leaf_reg=10, random_seed=seed, verbose=0, thread_count=4)
             m.fit(Xtr, yz, sample_weight=wtr)
@@ -102,7 +102,7 @@ def fit_predict(algo, Xtr, ytr, wtr, Xtes, hp):
     return [o * s for o in out]
 
 
-def run_fold(d, k, sets):
+def run_fold(d, k, sets, models=MODELS):
     lab = d.Target.notna() & ~d.is_test
     ts = d.Timestamp
     vs = fold_start(k)
@@ -120,7 +120,7 @@ def run_fold(d, k, sets):
     y = d.Target.values
     w = time_weights(ts[tr], vs)
     rows = []
-    for name, (algo, fs, vn, hp) in MODELS.items():
+    for name, (algo, fs, vn, hp) in models.items():
         t0 = time.time()
         cols = sets[fs]
         ytr = y[tr] / sg[tr] if vn else y[tr]
@@ -141,18 +141,28 @@ def run_fold(d, k, sets):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--folds", default=f"0-{N_FOLDS}")
-    a, b = map(int, ap.parse_args().folds.split("-"))
+    ap.add_argument("--models", default=None, help="逗号分隔的模型子集")
+    ap.add_argument("--seed-offset", type=int, default=0)
+    ap.add_argument("--seeds", type=int, default=None)
+    ap.add_argument("--tag", default="", help="输出到 outputs/fresh_<tag>/")
+    args = ap.parse_args()
+    a, b = map(int, args.folds.split("-"))
+    models = {k: v for k, v in MODELS.items() if args.models is None or k in args.models.split(",")}
+    for k, (algo, fs, vn, hp) in list(models.items()):
+        hp = dict(hp, seed_offset=args.seed_offset, **({"seeds": args.seeds} if args.seeds else {}))
+        models[k] = (algo, fs, vn, hp)
+    odir = f"{OUT}/fresh" + (f"_{args.tag}" if args.tag else "")
     d = load()
     meta = {"Timestamp", "Target", "is_test", "sigma"}
     cols = [c for c in d.columns if c not in meta]
     assert len(cols) == 156, len(cols)
     sets = feature_sets(cols)
-    os.makedirs(f"{OUT}/fresh", exist_ok=True)
+    os.makedirs(odir, exist_ok=True)
     for k in range(a, b + 1):
-        path = f"{OUT}/fresh/fold_{k:02d}.parquet"
+        path = f"{odir}/fold_{k:02d}.parquet"
         if os.path.exists(path):
             continue
-        run_fold(d, k, sets).to_parquet(path)
+        run_fold(d, k, sets, models).to_parquet(path)
 
 
 if __name__ == "__main__":
