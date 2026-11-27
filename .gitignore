@@ -20,3 +20,4 @@ data/
 
 # 模型输出（特征缓存、OOF、提交文件）
 outputs/
+catboost_info/
