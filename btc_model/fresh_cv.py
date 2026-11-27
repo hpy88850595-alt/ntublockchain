@@ -58,7 +58,15 @@ MODELS = {
     "cat_full": ("cat", "full", False, dict(iters=400, seeds=1)),
     "cat_esvn": ("cat", "all", True, dict(iters=400, seeds=1)),
     "ridge_esvn": ("ridge", "base_esvn", True, dict(alpha=3000.0)),
+    # 方案 B：近期窗口模型（只在指定 --models 时训练）
+    "lgb_esvn_w1y": ("lgb", "base_esvn", True, dict(iters=200, seeds=3, window_days=365)),
+    "lgb_esvn_w2y": ("lgb", "base_esvn", True, dict(iters=200, seeds=3, window_days=730)),
+    "cat_full_w1y": ("cat", "full", False, dict(iters=400, seeds=1, window_days=365)),
+    "cat_full_w2y": ("cat", "full", False, dict(iters=400, seeds=1, window_days=730)),
+    "cat_esvn_w1y": ("cat", "all", True, dict(iters=400, seeds=1, window_days=365)),
+    "cat_esvn_w2y": ("cat", "all", True, dict(iters=400, seeds=1, window_days=730)),
 }
+DEFAULT_MODELS = ["lgb_esvn", "cat_base", "cat_full", "cat_esvn", "ridge_esvn"]
 
 
 def time_weights(ts, end):
@@ -123,11 +131,15 @@ def run_fold(d, k, sets, models=MODELS):
     for name, (algo, fs, vn, hp) in models.items():
         t0 = time.time()
         cols = sets[fs]
-        ytr = y[tr] / sg[tr] if vn else y[tr]
+        trm, wm = tr, w
+        if hp.get("window_days"):  # 方案 B：只用最近 window_days 天训练
+            trm = tr & (ts >= vs - pd.Timedelta(days=hp["window_days"])).values
+            wm = time_weights(ts[trm], vs)
+        ytr = y[trm] / sg[trm] if vn else y[trm]
         if vn:
             ytr = np.clip(ytr, -10, 10)
         X = d[cols].values
-        preds = fit_predict(algo, X[tr], ytr, w, [X[m] for _, m in evals], hp)
+        preds = fit_predict(algo, X[trm], ytr, wm, [X[m] for _, m in evals], hp)
         for (age, m), p in zip(evals, preds):
             pz = p if vn else p / sg[m]   # 统一存到 z 空间
             rows.append(pd.DataFrame({"model": name, "fold": k, "age": age, "Timestamp": ts[m].values,
@@ -147,7 +159,8 @@ def main():
     ap.add_argument("--tag", default="", help="输出到 outputs/fresh_<tag>/")
     args = ap.parse_args()
     a, b = map(int, args.folds.split("-"))
-    models = {k: v for k, v in MODELS.items() if args.models is None or k in args.models.split(",")}
+    want = DEFAULT_MODELS if args.models is None else args.models.split(",")
+    models = {k: v for k, v in MODELS.items() if k in want}
     for k, (algo, fs, vn, hp) in list(models.items()):
         hp = dict(hp, seed_offset=args.seed_offset, **({"seeds": args.seeds} if args.seeds else {}))
         models[k] = (algo, fs, vn, hp)
