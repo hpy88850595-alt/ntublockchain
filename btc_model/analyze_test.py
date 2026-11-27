@@ -90,5 +90,16 @@ L += ["", "## 4. 关键提交之间的预测相关性", "", "| | " + " | ".join(
 for i, n in enumerate(k):
     L.append(f"| {n} | " + " | ".join(f"{C[i, j]:.3f}" for j in range(len(k))) + " |")
 
+# ---------------------------------------------------------------- 5. 去掉单日的稳健性
+L += ["", "## 5. 私榜对单日的依赖：去掉 11-15（测试期最后约 3 小时）后重新计算 Pearson", "",
+      "| 文件 | 私榜 | 私榜去 11-15 | 公榜 | 全期去 11-15 |", "|---|---|---|---|---|"]
+last = te.Timestamp.dt.date.astype(str).values == "2026-11-15"
+for x in R.itertuples():
+    p = subs[x.file]
+    m = (te.half == "private").values & ~last
+    r1 = np.corrcoef(p[m], te.y.values[m])[0, 1]
+    r2 = np.corrcoef(p[~last], te.y.values[~last])[0, 1]
+    L.append(f"| {x.file} | {x.private:+.4f} | {r1:+.4f} | {x.public:+.4f} | {r2:+.4f} |")
+
 open("results/test_analysis.md", "w").write("\n".join(L) + "\n")
 print("\n".join(L))
