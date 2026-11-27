@@ -17,3 +17,6 @@ coverage.json
 
 # 解压后的训练数据（原始压缩包 train.csv.zip 已入库）
 data/
+
+# 模型输出（特征缓存、OOF、提交文件）
+outputs/
