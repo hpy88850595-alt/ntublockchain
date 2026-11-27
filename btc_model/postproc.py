@@ -144,11 +144,18 @@ def main():
         return z * sg ** cfg["p"]
     ref = pd.read_csv("sample_submission.csv", parse_dates=["Timestamp"])
     t = W.fold.values == 24
-    pred = make(best.to_dict())[t]
-    assert len(pred) == len(ref) and (W.Timestamp[t].values == ref.Timestamp.values).all()
-    pred = pred / pred.std() * 5e-4
-    pd.DataFrame({"Timestamp": ref.Timestamp.dt.strftime("%Y-%m-%d %H:%M:%S"), "Prediction": pred}).to_csv(
-        "submissions/submission_postproc_selected.csv", index=False)
+    # 稳健方案（事先约定）：σ 截顶 2×、p=2、不平滑、不截尾，其余维度按选择集 mean−std 取最优
+    robust = tab[(tab["cap"] == 2.0) & (tab.p == 2.0) & (tab.h == 0) & tab["clip"].isna()].iloc[0]
+    L += ["", "## 选中方案", "", hdr, line("规则选中", best), line("稳健方案", robust)]
+    for name, cfg in [("postproc_selected", best), ("postproc_robust", robust)]:
+        x = make(cfg.to_dict())
+        v = np.sort(x[t] ** 2)[::-1]
+        L.append(f"\n{name}：测试期预测 top1% 方差占比 {v[:len(v)//100].sum()/v.sum():.1%}")
+        pred = x[t]
+        assert len(pred) == len(ref) and (W.Timestamp[t].values == ref.Timestamp.values).all()
+        pred = pred / pred.std() * 5e-4
+        pd.DataFrame({"Timestamp": ref.Timestamp.dt.strftime("%Y-%m-%d %H:%M:%S"), "Prediction": pred}).to_csv(
+            f"submissions/submission_{name}.csv", index=False)
     open("results/postproc.md", "w").write("\n".join(L) + "\n")
     print("\n".join(L))
     print("\nSELECTED:", best.to_dict())
