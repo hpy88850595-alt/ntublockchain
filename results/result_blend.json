@@ -1,0 +1,13 @@
+{
+  "selected": "eq:lgb_base_200+cat_base_400+cat_full_400",
+  "weights": {
+    "lgb_base_200": 1.0,
+    "cat_base_400": 1.0,
+    "cat_full_400": 1.0
+  },
+  "cv_mean": 0.04748647348562503,
+  "cv_std": 0.012139161408928935,
+  "mms": 0.03534731207669609,
+  "holdout": 0.03496593378634,
+  "cv_pos": 8
+}
