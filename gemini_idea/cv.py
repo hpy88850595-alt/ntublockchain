@@ -110,7 +110,7 @@ def pearson(y: np.ndarray, p: np.ndarray) -> float:
 
 
 def evaluate_oof(y: np.ndarray, oof: np.ndarray, folds: list[tuple[np.ndarray, np.ndarray]],
-                 name: str = "model") -> dict:
+                 name: str = "model", fold_offset: int = 0) -> dict:
     """每折 ρ + 汇总统计。oof 只在验证块位置有值（其余为 NaN）。"""
     per_fold = [pearson(y[va], oof[va]) for _, va in folds]
     va_all = np.concatenate([va for _, va in folds])
@@ -123,6 +123,7 @@ def evaluate_oof(y: np.ndarray, oof: np.ndarray, folds: list[tuple[np.ndarray, n
         mean_minus_std=float(arr.mean() - arr.std(ddof=0)),
         oof_rho=pearson(y[va_all], oof[va_all]),   # 5 折 OOF 拼接后的整体 ρ
         n_pos=int((arr > 0).sum()),
+        fold_offset=fold_offset,
     )
 
 
@@ -131,7 +132,8 @@ def results_to_markdown(results: list[dict]) -> str:
     if not results:
         return ""
     k = len(results[0]["fold_rho"])
-    head = "| 模型 | " + " | ".join(f"F{i}" for i in range(k)) + " | 均值 | 标准差 | 均值−标准差 | OOF ρ | 正折数 |"
+    off = results[0].get("fold_offset", 0)
+    head = "| 模型 | " + " | ".join(f"F{i + off}" for i in range(k)) + " | 均值 | 标准差 | 均值−标准差 | OOF ρ | 正折数 |"
     sep = "|" + "---|" * (k + 6)
     lines = [head, sep]
     for r in results:

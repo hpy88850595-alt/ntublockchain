@@ -15,3 +15,4 @@ ipykernel==7.4.0
 # gemini_idea/（Module 1–5）额外依赖；torch 仅 Module 3 的神经网络需要
 tabulate==0.10.0
 xgboost==3.4.1
+torch==2.15.0
