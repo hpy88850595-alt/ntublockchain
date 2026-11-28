@@ -8,7 +8,8 @@
 版本目录（outputs/gemini/ 下，不入库）:
   v1/  第一版：72 特征，全局 Pearson 损失的 NN
   v2/  Phase 2：时间衰减模型（已回滚；recent 模型的预测未备份，其结果见 phase12_ablation.md）
-  ./   当前：Phase 3 精简 + 交互特征（53 个），Phase 4 局部 Pearson 损失 NN
+  v3/  Phase 3 精简 + 交互特征（53 个）+ Phase 4 局部 Pearson 损失 NN（已回滚）
+  ./   当前 v4：72 + 5 交互特征，GBDT 列采样 0.25，标签 clip ±5，第一版 NN，regime_ridge
 
 用法：python -m gemini_idea.ablation
 """
@@ -52,13 +53,15 @@ def run(label: str, sources: dict[str, Path]) -> None:
     print(line)
 
 
-V1, V2, CUR = OUT_DIR / "v1", OUT_DIR / "v2", OUT_DIR
+V1, V2, V3, CUR = OUT_DIR / "v1", OUT_DIR / "v2", OUT_DIR / "v3", OUT_DIR
 FOUR = ["lgb", "cat", "ridge", "nn"]
-run("v1 模型 + Phase 1", {n: V1 for n in FOUR})
+run("v1 模型 + Phase 1（基线）", {n: V1 for n in FOUR})
 run("Phase 2 时间衰减模型（不含 recent）+ Phase 1", {n: V2 for n in FOUR})
-run("Phase 3 特征的 GBDT/Ridge + v1 NN", {"lgb": CUR, "cat": CUR, "ridge": CUR, "nn": V1})
-run("v1 GBDT/Ridge + Phase 4 NN", {"lgb": V1, "cat": V1, "ridge": V1, "nn": CUR})
-run("**Phase 3 + Phase 4（当前）+ Phase 1**", {n: CUR for n in FOUR})
+run("Phase 3 + Phase 4 + Phase 1", {n: V3 for n in FOUR})
+run("v4：仅新 GBDT（colsample 0.25 + 交互特征）+ v1 Ridge/NN", {"lgb": CUR, "cat": CUR, "ridge": V1, "nn": V1})
+run("v4：v1 模型 + regime_ridge", {**{n: V1 for n in FOUR}, "regime_ridge": CUR})
+run("v1 LGB/Cat/NN + v4 Ridge + regime_ridge", {"lgb": V1, "cat": V1, "ridge": CUR, "nn": V1, "regime_ridge": CUR})
+run("**v4 全部（新 GBDT/Ridge + v1 NN + regime_ridge）+ Phase 1**", {n: CUR for n in FOUR + ["regime_ridge"]})
 
 (REPORT_DIR / "ablation.md").write_text(
     "# 各阶段消融（walk-forward，F1–F4；权重只用更早折选择）\n\n" + "\n".join(lines) + "\n", encoding="utf-8")

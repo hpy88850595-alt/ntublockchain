@@ -31,18 +31,19 @@ import numpy as np
 import pandas as pd
 
 from gemini_idea.cv import PurgedEmbargoTimeSeriesSplit, evaluate_oof, results_to_markdown
-from gemini_idea.models import SIGMA_COL, CatModel, LGBModel, NNModel, RidgeModel
+from gemini_idea.models import (SIGMA_COL, CatModel, LGBModel, NNModel, RegimeRidgeModel, RidgeModel,
+                                base_cols)
 
 TRAIN_START = "2017-01-01"
 INNER_HOLDOUT = 90 * BARS_PER_DAY
 REF_BARS = 30 * BARS_PER_DAY
-MODEL_CLASSES = {"lgb": LGBModel, "cat": CatModel, "ridge": RidgeModel, "nn": NNModel}
+MODEL_CLASSES = {"lgb": LGBModel, "cat": CatModel, "ridge": RidgeModel, "nn": NNModel,
+                 "regime_ridge": RegimeRidgeModel}
 
 
 def load_frames():
     full = pd.read_parquet(OUT_DIR / "features.parquet")
-    # Phase 3：只使用 selection.py 精简后的特征（run_features 生成）
-    feature_cols = json.loads((OUT_DIR / "feature_cols.json").read_text(encoding="utf-8"))
+    feature_cols = [c for c in full.columns if c.startswith(("z_", "cal_"))]
     sub = full[full["Timestamp"] >= TRAIN_START].reset_index(drop=True)
     train_df = sub[~sub["is_test"]].reset_index(drop=True)
     test_df = sub[sub["is_test"]].reset_index(drop=True)
@@ -59,7 +60,8 @@ def inner_split(tr_idx: np.ndarray):
 
 def make_model(name, cols, full):
     cls = MODEL_CLASSES[name]
-    return cls(cols, full) if name == "nn" else cls(cols)
+    # NN 与第一版完全一致：只用 72 个基础特征；其余模型用全部 77 个（含 5 个体制交互）
+    return cls(base_cols(cols), full) if name == "nn" else cls(cols)
 
 
 def run_model(name, full, train_df, test_df, cols, splitter):
@@ -97,7 +99,7 @@ def run_model(name, full, train_df, test_df, cols, splitter):
                folds=[(tr, va) for tr, va in folds])
     joblib.dump(out, OUT_DIR / f"preds_{name}.pkl")
     (OUT_DIR / "models").mkdir(exist_ok=True)
-    state = dict(name=name, feature_cols=cols, state=m.state())
+    state = dict(name=name, feature_cols=getattr(m, "cols", cols), state=m.state())
     if hasattr(m, "importance"):
         state["importance"] = m.importance()
     joblib.dump(state, OUT_DIR / "models" / f"{name}.pkl")
@@ -118,7 +120,7 @@ def score_table(names, train_df, splitter):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--models", default="lgb,cat,ridge,nn")
+    ap.add_argument("--models", default=",".join(MODEL_CLASSES))
     args = ap.parse_args()
     set_global_seed(SEED)
     full, train_df, test_df, cols = load_frames()

@@ -18,12 +18,17 @@ BTC 的收益方差随时间变化剧烈，直接拟合原始 Target 时，少�
 留出最后 90 天作为 inner holdout（中间同样隔 96 根），在 inner holdout 上按
 Pearson 选轮数 / α / epoch，再用全部训练折重训。验证块从不参与任何选择。
 
-A. LightGBM / CatBoost：Huber 损失，max_depth 4，大叶子样本数，列采样 0.6，
-   用来压制金融数据里的噪声过拟合。
+A. LightGBM / CatBoost：Huber 损失，max_depth 4，大叶子样本数，强正则。
+   列采样降到 **0.25**（LightGBM ``colsample_bytree`` / CatBoost ``rsm``）：每棵树
+   只能看到约 1/4 的特征，``z_clpos`` / ``z_body`` 这类全局最强的均值回归因子
+   无法在每棵树里都抢占分裂，体制交互因子与成交量因子得到更多被选中的机会。
 B. Ridge：折内 1% / 99% 分位 Winsorize + 折内 StandardScaler（只在训练折上拟合），
    高偏差低方差，捕捉线性结构。
-C. 1D-CNN + GRU（+ NLinear 线性跳连）：输入过去 16 根 K 线的特征序列。
-   Phase 4：损失为**96 步局部窗口内的负 Pearson 均值**（Windowed Local IC Loss）。
+   ``regime_ridge``：低维交互专家，只用 12 个体制交互 / 低共线性因子
+   （``REGIME_COLS``），强 L2 正则，让线性模型把交互因子的信号直接传到融合层。
+C. 1D-CNN + GRU（第一版，含最后一步的线性跳连）：输入过去 16 根 K 线的特征序列，
+   以全局 batch 上的**负 Pearson 相关**为损失。只使用第一版的 72 个特征（``BASE_COLS``），
+   与第一版完全一致。
 """
 from __future__ import annotations
 
@@ -37,12 +42,29 @@ from gemini_idea.cv import pearson
 
 N_THREADS = 4
 SIGMA_COL = "aux_sigma_ewm1d"
-Y_CLIP = 8.0   # 归一化目标的常数截断（只作用于训练标签）
+Y_CLIP = 5.0      # GBDT / Ridge：训练标签 clip(Target/σ, −5, 5)
+NN_Y_CLIP = 8.0   # NN 保持第一版的 ±8，确保与第一版完全一致
+
+# 低维交互专家使用的 12 个特征
+REGIME_COLS = [
+    "z_inter_mom_volratio", "z_inter_mom30_volratio", "z_inter_clpos_trend", "z_inter_body_vsurp",
+    "z_inter_rev_regime", "z_vsurp_96", "z_dlogv_96", "z_amihud_96", "z_corr_cv_16",
+    "z_clpos_ewm4", "z_volratio_rv_4_96", "cal_dow_cos",
+]
 
 
-def norm_target(frame: pd.DataFrame) -> np.ndarray:
+def base_cols(cols: list[str]) -> list[str]:
+    """第一版的 72 个特征（去掉体制交互因子），NN 只用这些。"""
+    return [c for c in cols if not c.startswith("z_inter_")]
+
+
+def norm_target(frame: pd.DataFrame, clip: float = Y_CLIP) -> np.ndarray:
+    """波动率归一化标签 y_norm = clip(Target / σ_t, −clip, clip)，σ_t 为因果 EWM 波动率。
+
+    只作用于训练 / inner holdout 标签；预测输出仍在 z 空间，Module 4 再乘 σ_eff^p 还原。
+    """
     y = frame["Target"].to_numpy(dtype="float64") / frame[SIGMA_COL].to_numpy(dtype="float64")
-    return np.clip(y, -Y_CLIP, Y_CLIP)
+    return np.clip(y, -clip, clip)
 
 
 def _x(frame: pd.DataFrame, cols: list[str]) -> np.ndarray:
@@ -63,7 +85,7 @@ class LGBModel:
     params = dict(
         objective="huber", alpha=1.0,               # Huber δ = 1（目标已归一化，单位为 σ）
         learning_rate=0.02, max_depth=4, num_leaves=15,
-        min_child_samples=2000, colsample_bytree=0.6,
+        min_child_samples=2500, colsample_bytree=0.25,
         subsample=0.7, subsample_freq=1, reg_lambda=10.0,
         n_jobs=N_THREADS, verbose=-1, **LGB_SEED_PARAMS,
     )
@@ -111,8 +133,8 @@ class CatModel:
     step = 50
     params = dict(
         loss_function="Huber:delta=1.0", learning_rate=0.03, depth=4,
-        grow_policy="Depthwise", min_data_in_leaf=2000, rsm=0.6,
-        l2_leaf_reg=10.0, bootstrap_type="Bernoulli", subsample=0.7,
+        grow_policy="Depthwise", min_data_in_leaf=2000, rsm=0.25,
+        l2_leaf_reg=15.0, bootstrap_type="Bernoulli", subsample=0.7,
         thread_count=N_THREADS, verbose=False, allow_writing_files=False,
         **CAT_SEED_PARAMS,
     )
@@ -202,40 +224,30 @@ class RidgeModel:
         return self.model.predict(self._prep(frame))
 
     def state(self):
-        return dict(model=self.model, scaler=self.scaler, lo=self.lo, hi=self.hi, alpha=self.alpha)
+        return dict(model=self.model, scaler=self.scaler, lo=self.lo, hi=self.hi, alpha=self.alpha,
+                    cols=self.cols)
+
+
+class RegimeRidgeModel(RidgeModel):
+    """低维交互专家：只用 REGIME_COLS 的 12 个特征，α 网格偏向强正则。
+    预处理（折内 Winsorize + StandardScaler）与训练方式与 RidgeModel 相同。"""
+    name = "regime_ridge"
+    alphas = [1e3, 1e4, 1e5, 5e5]
+
+    def __init__(self, cols):
+        missing = [c for c in REGIME_COLS if c not in cols]
+        assert not missing, f"regime_ridge 缺少特征: {missing}"
+        super().__init__(list(REGIME_COLS))
 
 
 # ---------------------------------------------------------------------------
 # C. 1D-CNN + GRU，负 Pearson 损失
 # ---------------------------------------------------------------------------
-LOCAL_WIN = 96          # Phase 4：局部相关窗口 = 96 根（24 小时）
-
-
 def neg_pearson_loss(pred, target, eps: float = 1e-8):
-    """全局版本：L = −ρ(pred, target)。保留作对照，训练已改用 local_neg_pearson_loss。"""
+    """L = −ρ(pred, target)。对预测的平移与缩放不变，与竞赛指标完全一致。"""
     p = pred - pred.mean()
     t = target - target.mean()
     return -(p * t).sum() / (p.norm() * t.norm() + eps)
-
-
-def local_neg_pearson_loss(pred, target, win: int = LOCAL_WIN, eps: float = 1e-8):
-    """Phase 4：Windowed Local IC Loss。
-
-    pred / target 由若干段**时间上连续**的 win 根样本首尾拼接而成（长度 = n_chunks × win）。
-    每段内部各自去均值、计算 Pearson，再对各段取平均：
-
-        L = −mean_c ρ(pred_c, target_c)
-
-    在随机打乱的全局 batch 上算 ρ 时，模型可以靠"区分牛熊 / 高低波动时段"
-    （跨时段的均值与方差差异）拿到相关性；局部窗口内去均值后这部分被消除，
-    模型只能靠同一天内的相对排序得分。
-    """
-    p = pred.view(-1, win)
-    t = target.view(-1, win)
-    p = p - p.mean(dim=1, keepdim=True)
-    t = t - t.mean(dim=1, keepdim=True)
-    rho = (p * t).sum(dim=1) / (p.norm(dim=1) * t.norm(dim=1) + eps)
-    return -rho.mean()
 
 
 def _build_net(n_feat: int, hidden: int = 32, dropout: float = 0.2):
@@ -249,17 +261,13 @@ def _build_net(n_feat: int, hidden: int = 32, dropout: float = 0.2):
             self.gru = nn.GRU(hidden, hidden, batch_first=True)
             self.drop = nn.Dropout(dropout)
             self.head = nn.Linear(hidden, 1)
-            # NLinear / DLinear 式线性残差跳连：最后一个时间步的特征直接线性映射到输出。
-            # 即使 CNN-GRU 分支在强噪声下梯度很弱，这条线性通路仍能提供稳定梯度，
-            # 防止训练在第 1 个 epoch 就坍缩到常数输出。
-            self.skip = nn.Linear(n_feat, 1)
+            self.skip = nn.Linear(n_feat, 1)                            # 最后一根的线性捷径（NLinear 思想）
 
         def forward(self, x):                                           # x: (B, L, F)
             h = nn.functional.pad(x.transpose(1, 2), (2, 0))           # 只在左侧（过去）补齐
             h = self.act(self.conv(h)).transpose(1, 2)                  # (B, L, H)
             _, hn = self.gru(h)
-            gru_head = self.head(self.drop(hn[-1])).squeeze(-1)
-            return gru_head + self.skip(x[:, -1]).squeeze(-1)          # out = gru_head + linear_skip(x[:, -1])
+            return self.head(self.drop(hn[-1])).squeeze(-1) + self.skip(x[:, -1]).squeeze(-1)
 
     return CNNGRU()
 
@@ -269,8 +277,7 @@ class NNModel:
     全部是 ≤ i 的历史行，所以不会看到未来。"""
     name = "nn"
     seq_len = 16
-    local_win = LOCAL_WIN
-    chunks_per_batch = 32           # 每个 batch = 32 段 × 96 根 = 3,072 个样本
+    batch = 2048
     max_epochs = 12
     lr = 1e-3
     weight_decay = 1e-4
@@ -309,23 +316,17 @@ class NNModel:
         set_global_seed(SEED)
         gen = torch.Generator().manual_seed(SEED)
         rows = self._rows(tr)
-        y = torch.from_numpy(norm_target(tr).astype("float32"))
-        ho_rows, y_ho = self._rows(ho), norm_target(ho)
+        y = torch.from_numpy(norm_target(tr, NN_Y_CLIP).astype("float32"))
+        ho_rows, y_ho = self._rows(ho), norm_target(ho, NN_Y_CLIP)
         net = _build_net(len(self.cols))
         opt = torch.optim.AdamW(net.parameters(), lr=self.lr, weight_decay=self.weight_decay)
         scores, best_state, n = {}, None, len(rows)
-        W = self.local_win
-        offs = torch.arange(W)
         for ep in range(1, self.max_epochs + 1):
             net.train()
-            # 每个 epoch：随机起点偏移 → 把训练段切成不重叠的连续 96 根小段 → 打乱小段顺序。
-            # tr 是时间上连续的一段（行号连续），所以每个小段都是真实连续的 24 小时。
-            shift = int(torch.randint(0, W, (1,), generator=gen))
-            starts = torch.arange(shift, n - W + 1, W)
-            starts = starts[torch.randperm(len(starts), generator=gen)]
-            for s in range(0, len(starts) - self.chunks_per_batch + 1, self.chunks_per_batch):
-                pos = (starts[s:s + self.chunks_per_batch, None] + offs[None, :]).reshape(-1)
-                loss = local_neg_pearson_loss(net(self._windows(rows[pos.numpy()])), y[pos], W)
+            perm = torch.randperm(n, generator=gen)
+            for s in range(0, n - self.batch + 1, self.batch):
+                b = perm[s:s + self.batch]
+                loss = neg_pearson_loss(net(self._windows(rows[b.numpy()])), y[b])
                 opt.zero_grad()
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
