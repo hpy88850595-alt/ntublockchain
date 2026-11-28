@@ -55,10 +55,10 @@ def stationarity_table(train_df: pd.DataFrame, feature_cols: list[str]) -> pd.Da
                          "yearly_std_min": sd.min(), "yearly_std_max": sd.max()})
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--skip-tamper", action="store_true")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     set_global_seed(SEED)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     REPORT_DIR.mkdir(parents=True, exist_ok=True)

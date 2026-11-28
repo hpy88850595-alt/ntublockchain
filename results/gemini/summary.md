@@ -16,7 +16,7 @@
 
 ## 2. 各单模（Module 3，原始输出）
 
-最终组合：Row P，CV-Bagging = False；模型来源 {"lgb": "v1", "cat": "v1", "nn": "v1", "ridge": "best", "regime_ridge": "best"}。
+最终方案 Row P：lgb / cat / nn（72 特征，±8）、ridge（77 特征，±5）、regime_ridge（12 特征，±5），SEED = 42。
 
 | 模型 | F0 | F1 | F2 | F3 | F4 | 均值 | 标准差 | 均值−标准差 | OOF ρ | 正折数 |
 |---|---|---|---|---|---|---|---|---|---|---|

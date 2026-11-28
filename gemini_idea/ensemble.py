@@ -4,7 +4,10 @@ Module 4 + 5：集成融合、后处理与交付物 (Ensemble, post-processing, 
 
 用法::
 
-    python -m gemini_idea.ensemble
+    python -m gemini_idea.ensemble        # 读取 outputs/gemini/preds_*.pkl（train.py 生成）
+
+最终方案 Row P：lgb / cat / ridge / nn / regime_ridge 五个模型（见 train.py），
+不依赖任何历史备份目录。
 
 整个流程以"部署单元"为单位：每个 CV 验证块是一个单元，test 是最后一个单元。
 每个单元只能使用它之前的信息，与真实提交时的处境完全一致。
@@ -34,11 +37,9 @@ from __future__ import annotations
 from gemini_idea.config import (OUT_DIR, REPORT_DIR, ROOT, SAMPLE_SUB, SEED, TEST_ROWS,  # noqa: I001
                                 set_global_seed)
 
-import argparse
 import itertools
 import json
 import shutil
-from pathlib import Path
 
 import joblib
 import numpy as np
@@ -48,7 +49,7 @@ from scipy.optimize import minimize
 from gemini_idea.cv import PurgedEmbargoTimeSeriesSplit, evaluate_oof, pearson, results_to_markdown
 from gemini_idea.features import Z_WINDOW
 from gemini_idea.models import SIGMA_COL
-from gemini_idea.train import MODEL_CLASSES, RUNS_DIR, load_frames, score_table
+from gemini_idea.train import MODEL_CLASSES, load_frames, score_table
 
 P_GRID = [0.0, 0.3, 0.5, 0.7, 1.0]
 assert max(P_GRID) < 2, "Phase 1 红线：禁止 σ 幂次 p ≥ 2"
@@ -56,39 +57,16 @@ CAP_GRID = [None, 3.0, 2.0]
 
 # Phase 1：多家族权重约束与先验
 # regime_ridge（低维交互专家）单独成一个家族
-FAMILY = {"cat": "cat", "lgb": "lgb", "ridge": "ridge", "nn": "nn", "regime_ridge": "regime", "xgb": "xgb"}
-# v5：放宽线性模型的权重上限，让跨折稳定的 ridge / regime_ridge 在更早折支持时拿到更多权重
+FAMILY = {"cat": "cat", "lgb": "lgb", "ridge": "ridge", "nn": "nn", "regime_ridge": "regime"}
+# 放宽线性模型的权重上限，让跨折稳定的 ridge / regime_ridge 在更早折支持时拿到更多权重
 FAMILY_BOUNDS = {"cat": (0.20, 0.45), "lgb": (0.20, 0.40), "ridge": (0.10, 0.30), "nn": (0.00, 0.12),
                  "regime": (0.10, 0.30)}
-# 加入 XGBoost 后：xgb 0.10–0.30，cat / lgb 相应下调
-FAMILY_BOUNDS_XGB = {**FAMILY_BOUNDS, "cat": (0.15, 0.40), "lgb": (0.15, 0.35), "xgb": (0.10, 0.30)}
 
 
 def family_bounds(names) -> dict:
-    return FAMILY_BOUNDS_XGB if "xgb" in names else FAMILY_BOUNDS
+    return FAMILY_BOUNDS
 
 
-# 消融各行 / 最终提交的模型来源（outputs/gemini/<目录>/preds_<model>.pkl）
-ROW_SOURCES = {
-    # P：当前 CV 最优（walk-forward 均值−标准差 +0.0178），单种子、不用 CV-Bagging：
-    #    第一版 LGB / Cat / NN（v1/）+ v4 Ridge 与 12 特征 regime_ridge（best/，与 v4 逐位一致）
-    "P": {"lgb": "v1", "cat": "v1", "nn": "v1", "ridge": "best", "regime_ridge": "best"},
-    "A": {n: "runs/base" for n in ["lgb", "cat", "ridge", "nn", "regime_ridge"]},
-    "B": {n: "runs/base" for n in ["lgb", "cat", "ridge", "nn", "regime_ridge", "xgb"]},
-    "C": {"lgb": "runs/newfeat", "cat": "runs/newfeat", "xgb": "runs/newfeat", "ridge": "runs/base",
-          "nn": "runs/base", "regime_ridge": "runs/base"},
-}
-
-
-def stage(sources: dict[str, str], dst: Path) -> Path:
-    """把各模型（可来自不同 run）的预测与模型文件复制到 dst，供 Units / main 读取。"""
-    (dst / "models").mkdir(parents=True, exist_ok=True)
-    for n, run in sources.items():
-        src = RUNS_DIR.parent / run
-        shutil.copy(src / f"preds_{n}.pkl", dst / f"preds_{n}.pkl")
-        if (src / "models" / f"{n}.pkl").exists():
-            shutil.copy(src / "models" / f"{n}.pkl", dst / "models" / f"{n}.pkl")
-    return dst
 RISK_LAMBDA = 0.75         # std(ρ_fold) 的惩罚系数（v5 由 0.5 提高到 0.75）
 PRIOR_LAMBDA = 0.05        # 偏离先验权重的 L2 惩罚系数
 CLIP_SIGMA = 3.0
@@ -113,11 +91,9 @@ def sigma_eff(sig, med, cap):
 class Units:
     """把各模型的预测整理成 {单元: (z 矩阵, ref z 矩阵, σ, σ_med, ref σ, ref σ_med, y)}。"""
 
-    def __init__(self, names, train_df, test_df, sig_tab, bag: bool = False):
-        """bag=True：使用 CV-Bagging 的 oof_bag / test_bag / ref_bag（见 train.py）。"""
+    def __init__(self, names, train_df, test_df, sig_tab):
         self.names = names
-        self.bag = bag
-        sfx = "_bag" if bag else ""
+        sfx = ""
         preds = {n: joblib.load(OUT_DIR / f"preds_{n}.pkl") for n in names}
         self.folds = preds[names[0]]["folds"]
         ts_tr = train_df["Timestamp"].values
@@ -315,17 +291,15 @@ def importance_plot(names):
     return top
 
 
-def main(row: str = "P", bag: bool = False):
-    """row：ROW_SOURCES 中的组合；bag：是否使用 CV-Bagging。结果写入 outputs/gemini/final/。"""
-    global OUT_DIR
-    final_dir = RUNS_DIR.parent / "final"
-    shutil.rmtree(final_dir, ignore_errors=True)
-    OUT_DIR = stage(ROW_SOURCES[row], final_dir)
+def main():
+    """Row P 融合：读取 outputs/gemini/ 下 5 个模型的预测，生成提交文件、model.pkl 与报告。"""
     set_global_seed(SEED)
     full, train_df, test_df, cols = load_frames()
-    names = [n for n in MODEL_CLASSES if n in ROW_SOURCES[row]]
-    print(f"Row {row}（CV-Bagging={bag}），模型:", names)
-    U = Units(names, train_df, test_df, sigma_eff_table(full), bag=bag)
+    names = list(MODEL_CLASSES)
+    missing = [n for n in names if not (OUT_DIR / f"preds_{n}.pkl").exists()]
+    assert not missing, f"缺少模型预测，请先运行 python -m gemini_idea.train：{missing}"
+    print("Row P，模型:", names)
+    U = Units(names, train_df, test_df, sigma_eff_table(full))
     keys = U.fold_keys()
     y = train_df["Target"].to_numpy()
     n = len(train_df)
@@ -383,7 +357,6 @@ def main(row: str = "P", bag: bool = False):
                      for i, nm in enumerate(names)},
         blend_weights=dict(zip(names, w.tolist())), sigma_power=p, sigma_cap=cap,
         clip=(lo, hi), clip_mode=clip_mode, sigma_col=SIGMA_COL,
-        row=row, cv_bagging=bag, row_sources=ROW_SOURCES[row],
     )
     joblib.dump(bundle, OUT_DIR / "model.pkl", compress=3)
     size_mb = (OUT_DIR / "model.pkl").stat().st_size / 2 ** 20
@@ -400,8 +373,7 @@ def main(row: str = "P", bag: bool = False):
     single_factor = (REPORT_DIR / "feature_report.md").read_text(encoding="utf-8")
     sf = single_factor.split("## 单因子基线（OOF Pearson）")[1].split("##")[0].strip()
     splitter = PurgedEmbargoTimeSeriesSplit()
-    m3 = results_to_markdown(score_table(names, train_df, splitter, OUT_DIR)
-                             + (score_table(names, train_df, splitter, OUT_DIR, bag=True) if bag else []))
+    m3 = results_to_markdown(score_table(names, train_df, splitter, OUT_DIR))
     lines = [
         "# gemini-idea · 实验汇总（Baseline → 特征工程 → 单模 → 融合）", "",
         "所有分数均为 5 折 purged + embargoed 时序 CV 的样本外 Pearson ρ"
@@ -409,7 +381,8 @@ def main(row: str = "P", bag: bool = False):
         f"## 0. Starter Baseline\n\n课程提供的 Starter Baseline：ρ = {STARTER_BASELINE}（官方给出的测试集分数，非本 CV）。", "",
         "## 1. 特征工程：单因子基线", "", sf, "",
         "## 2. 各单模（Module 3，原始输出）", "",
-        f"最终组合：Row {row}，CV-Bagging = {bag}；模型来源 {json.dumps(ROW_SOURCES[row])}。", "", m3, "",
+        "最终方案 Row P：lgb / cat / nn（72 特征，±8）、ridge（77 特征，±5）、regime_ridge（12 特征，±5），SEED = 42。",
+        "", m3, "",
         "## 3. 融合与后处理（Module 4）", "", md_main, "",
         f"- 选中的融合权重：{json.dumps(dict(zip(names, np.round(w, 4).tolist())))}",
         f"- 先验权重：{json.dumps(dict(zip(names, np.round(prior, 4).tolist())))}；家族区间：{json.dumps(family_bounds(names))}",
@@ -435,8 +408,4 @@ def main(row: str = "P", bag: bool = False):
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--row", default="P", choices=sorted(ROW_SOURCES))
-    ap.add_argument("--no-bag", action="store_true", help="不用 CV-Bagging（只用 final 单模型预测 test）")
-    a = ap.parse_args()
-    main(a.row, bag=not a.no_bag)
+    main()

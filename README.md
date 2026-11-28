@@ -5,6 +5,10 @@
 1. **[BTC 15 分钟收益预测模型](#btc-15-分钟收益预测模型)**（`btc_model/`）——Kaggle 课程竞赛 *SC6117 Assignment: Crypto Forecasting* 的建模代码、结果与提交文件，最终方案为 **segment_A**。
 2. **[Hardhat 智能合约框架](#hardhat-智能合约框架)**——以太坊示例合约、单元测试与部署脚本。
 
+> **`gemini-idea` 分支**：另一套独立方案 `gemini_idea/`（最终方案 Row P，5 模型 walk-forward 融合）。
+> 从零端到端复现：运行仓库根目录的 **`notebook.ipynb`**，生成 `submissions/gemini/submission.csv`；
+> 说明见 [`gemini_idea/README.md`](gemini_idea/README.md)。
+
 ---
 
 # BTC 15 分钟收益预测模型
