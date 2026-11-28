@@ -1,4 +1,4 @@
-"""生成（并可执行）仓库根目录的 notebook.ipynb —— 从零端到端复现最终方案 Row P。
+"""生成（并可执行）notebooks/row_p_pipeline.ipynb —— 从零端到端复现备选方案 Row P。
 
     python gemini_idea/build_notebook.py             # 只生成 notebook（无输出）
     python gemini_idea/build_notebook.py --execute   # 生成并执行（4 核约 35 分钟），保存带输出的版本
@@ -12,7 +12,7 @@ from pathlib import Path
 import nbformat as nbf
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "notebook.ipynb"
+OUT = ROOT / "notebooks" / "row_p_pipeline.ipynb"
 
 cells = []
 md = lambda s: cells.append(nbf.v4.new_markdown_cell(s.strip()))

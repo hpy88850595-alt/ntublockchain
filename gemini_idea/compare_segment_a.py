@@ -13,7 +13,8 @@ segment_A（main 分支，btc_model/）按其自身设计复现，只把训练 /
   - 模型 A3：lgb_esvn（3 种子）、cat_full（3 种子）、cat_esvn（3 种子），训练起点 2018-01-01，
     样本时间衰减半衰期 365 天，超参与 btc_model/fresh_cv.py 一致；
   - 训练截止 = Row P 该折训练集最后一根（验证块前 96 根 embargo）；
-  - 后处理与 btc_model/postproc.py + segment_weight.py 选中的配置一致：各模型 z 预测按验证块标准差
+  - 后处理与 btc_model/postproc.py + segment_weight.py 选中的配置一致，但标准化改为因果版本
+    （btc_model.postproc.causal_fold_norm：除以上一个验证块的预测标准差，F0 用自身）：各模型 z 预测
     归一 → 等权平均 → 再归一 → × min(Parkinson σ, 2 × 30 天中位数)^3 → × 周末权重（walk-forward：
     第 k 折只用第 0..k−1 折估计，λ = 1，截断到 [0.5, 2]；F0 没有历史，权重为 1）。
     原设计要求至少 6 个 30 天历史折才启用周末权重，这里 5 个 90 天折只能放宽为至少 1 折。
@@ -21,7 +22,7 @@ segment_A（main 分支，btc_model/）按其自身设计复现，只把训练 /
 Row P 使用 ensemble.py 的 walk-forward 输出（第 k 折的权重 / p / 截断模式只用第 0..k−1 折选择）；
 F0 没有历史，使用先验权重、p = 1、不截顶、z 模式截断（事先约定的默认值）。
 
-50/50 融合：每个验证块内，两个方案的输出各自除以该块的标准差后等权平均。
+50/50 融合：两个方案的输出各自除以上一个验证块输出的标准差（F0 用自身）后等权平均。
 
 本脚本不读取 test.csv 的收盘价，也不计算任何测试期分数。
 """
@@ -141,10 +142,15 @@ def train():
 def segment_a_outputs(folds):
     S = sigma_table().set_index("Timestamp")
     blocks = [pd.read_parquet(CMP_DIR / f"fold_{k}.parquet") for k in range(len(folds))]
+    def causal(arrs):
+        """第 k 块除以第 k−1 块的标准差（F0 用自身），只用过去的预测。"""
+        return [a / (arrs[k - 1].std() if k > 0 else a.std()) for k, a in enumerate(arrs)]
+
+    per_model = {m: causal([b[m].values for b in blocks]) for m in A3}
+    zs_all = causal([np.mean([per_model[m][k] for m in A3], axis=0) for k in range(len(blocks))])
     z, base, wk = [], [], []
-    for b in blocks:
-        zs = np.mean([b[m] / b[m].std() for m in A3], axis=0)          # 各模型按块标准差归一后等权
-        zs = zs / zs.std()
+    for k, b in enumerate(blocks):
+        zs = zs_all[k]
         s = S.loc[b.Timestamp.values]
         sg = np.minimum(s["park96"].values, 2.0 * s["park96_med30"].values)
         z.append(zs)
@@ -193,7 +199,8 @@ def evaluate():
     y_s, out_s, wk = segment_a_outputs(folds)
     for a, b in zip(y_p, y_s):
         assert len(a) == len(b) and np.allclose(a, b), "两个方案的验证块不一致"
-    out_b = [0.5 * p / p.std() + 0.5 * s / s.std() for p, s in zip(out_p, out_s)]
+    prev_sd = lambda arrs, k: arrs[k - 1].std() if k > 0 else arrs[k].std()
+    out_b = [0.5 * out_p[k] / prev_sd(out_p, k) + 0.5 * out_s[k] / prev_sd(out_s, k) for k in range(len(out_p))]
 
     rows = []
     for name, outs in [("Row P", out_p), ("segment_A", out_s), ("50/50 标准化融合（Row P + segment_A）", out_b)]:
@@ -220,9 +227,10 @@ def evaluate():
           "- **Row P**：`gemini_idea` 管线（SEED = 42）。F1–F4 为 walk-forward 融合；F0 没有更早的折，"
           "使用先验权重、p = 1、不截顶、z 模式截断。",
           "- **segment_A**：main 分支 `btc_model/` 的 A3 模型（lgb_esvn / cat_full / cat_esvn，各 3 种子）按 Row P 的"
-          "切分重训；后处理为原选中配置（Parkinson σ 截顶 2×、σ³、周末权重 λ = 1，walk-forward）。"
+          "切分重训；后处理为原选中配置（Parkinson σ 截顶 2×、σ³、周末权重 λ = 1，walk-forward），"
+          "标准化改为因果版本（除以上一个验证块的标准差）。"
           f"各折使用的周末权重：{wk}。",
-          "- **50/50 融合**：每个验证块内两个方案的输出各自除以块内标准差后等权平均。",
+          "- **50/50 融合**：两个方案的输出各自除以上一个验证块输出的标准差（F0 用自身）后等权平均。",
           "- 两个方案的设计都曾在与这些验证块重叠的时期上做过选择（Row P 的 6 轮消融；segment_A 的 24 × 30 天折），"
           "因此两者的分数都带有一定的选择偏差，并非严格的样本外估计。", ""]
     if audit_res is not None:
@@ -234,8 +242,11 @@ def evaluate():
               ("；".join(audit_res["static"]) if audit_res["static"] else "无问题"),
               f"- 确定性（同折同种子训练两次 lgb_esvn）：最大绝对差 {audit_res['max_diff']:.1e}"
               "（LightGBM 多线程求和顺序造成的浮点误差，≤ 1e-12，数值上可复现；segment_A 未开启 deterministic 模式）",
-              "- 另外（代码审查）：segment_A 的后处理 `postproc.fold_std_norm` 用**整个窗口（含 test 全部 2,881 根）**"
-              "的预测标准差归一化，t 时刻的输出依赖 t 之后的特征；`postproc.sigma_table` 也使用 `bfill()`。", ""]
+              "- 已修复：原 `es_vn.sigma()` / `postproc.sigma_table()` 的 `bfill()` 改为固定下限（只影响 2017 年预热期前 ~20 根，"
+              "2018 年起的数值不变）；原 `postproc.fold_std_norm` 用整个窗口（含 test 全部 2,881 根）的预测标准差归一化，"
+              "最终管线改用 `causal_fold_norm`（上一个窗口的标准差）。",
+              "- 扫描仍报告的 `.fit()` 是 HMM 在 2018-01 → 2024-01 训练数据上的拟合（参数随后固定，早于所有验证期），"
+              "`fillna(0.0)` 是 HMM 观测在预热期的常数填充，均不属于全局拟合 / 全局统计量填充。", ""]
     (ROOT / "results" / "final_cv_comparison.md").write_text("\n".join(L), encoding="utf-8")
     print("→ results/final_cv_comparison.md")
 

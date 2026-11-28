@@ -55,8 +55,10 @@ def sigma_table():
         S[f"hl{h}"] = np.sqrt((r ** 2).ewm(halflife=h, adjust=False, min_periods=20).mean())
     S["park96"] = np.sqrt(hl2.ewm(halflife=96, adjust=False, min_periods=20).mean())
     for c in SIGMAS:
-        S[c] = S[c].clip(lower=1e-4).bfill()
-        S[f"{c}_med30"] = S[c].rolling(2880, min_periods=96).median().bfill()  # 过去 30 天中位数（含当前）
+        S[c] = S[c].clip(lower=1e-4)
+        S[c] = S[c].where(S[c].notna(), 1e-4)                      # 预热期用固定下限（不向后填充）
+        med = S[c].rolling(2880, min_periods=96).median()            # 过去 30 天中位数（含当前）
+        S[f"{c}_med30"] = med.where(med.notna(), S[c])               # 预热期退化为当前值
     return S
 
 
@@ -69,8 +71,17 @@ def fold_corr(x, y, f, nf=25):
 
 
 def fold_std_norm(v, f):
+    """（历史网格搜索使用）按窗口自身的标准差归一 —— 会用到同一窗口内更晚时刻的预测。"""
     s = pd.Series(v).groupby(f).transform("std").values
     return v / s
+
+
+def causal_fold_norm(v, f):
+    """因果版本：第 k 个窗口除以**上一个窗口（k−1）**预测的标准差，只用过去的预测；
+    第一个窗口没有过去，退化为自身标准差（只影响验证，不影响测试窗口）。"""
+    sd = pd.Series(v).groupby(f).std()
+    prev = sd.shift(1).fillna(sd)
+    return v / pd.Series(f).map(prev).values
 
 
 def main():

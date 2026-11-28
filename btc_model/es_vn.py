@@ -19,7 +19,9 @@ ES_HALFLIVES = [4, 16, 96]
 def sigma(df):
     r = np.log(df["Close"].astype(float)).diff()
     s = np.sqrt((r ** 2).ewm(halflife=SIGMA_HL, adjust=False, min_periods=20).mean())
-    return s.clip(lower=SIGMA_FLOOR).bfill().astype(np.float64)
+    # 预热期（前 20 根）没有足够历史：用固定下限 SIGMA_FLOOR，而不是向后填充（bfill 会用到未来值）
+    s = s.clip(lower=SIGMA_FLOOR)
+    return s.where(s.notna(), SIGMA_FLOOR).astype(np.float64)
 
 
 def es_vn_features(df, base):

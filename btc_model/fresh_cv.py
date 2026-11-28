@@ -74,7 +74,8 @@ def time_weights(ts, end):
     return np.power(0.5, age / HALF_LIFE_DAYS)
 
 
-def fit_predict(algo, Xtr, ytr, wtr, Xtes, hp):
+def fit_predict(algo, Xtr, ytr, wtr, Xtes, hp, keep=None):
+    """keep：可选列表，传入时把训练好的模型（及目标缩放 s）追加进去，供保存 model.pkl。"""
     s = ytr.std()
     yz = ytr / s
     if algo == "lgb":
@@ -85,6 +86,8 @@ def fit_predict(algo, Xtr, ytr, wtr, Xtes, hp):
                           min_data_in_leaf=500, feature_fraction=0.7, bagging_fraction=0.7,
                           bagging_freq=1, lambda_l2=10.0, verbose=-1, seed=seed, num_threads=4)
             bst = lgb.train(params, lgb.Dataset(Xtr, yz, weight=wtr), num_boost_round=hp["iters"])
+            if keep is not None:
+                keep.append(dict(algo="lgb", seed=seed, model_str=bst.model_to_string(), target_scale=s))
             for i, x in enumerate(Xtes):
                 out[i] += bst.predict(x) / hp["seeds"]
     elif algo == "cat":
@@ -94,6 +97,8 @@ def fit_predict(algo, Xtr, ytr, wtr, Xtes, hp):
             m = CatBoostRegressor(loss_function="Huber:delta=1.0", iterations=hp["iters"], learning_rate=0.05,
                                   depth=6, l2_leaf_reg=10, random_seed=seed, verbose=0, thread_count=4)
             m.fit(Xtr, yz, sample_weight=wtr)
+            if keep is not None:
+                keep.append(dict(algo="cat", seed=seed, model=m, target_scale=s))
             for i, x in enumerate(Xtes):
                 out[i] += m.predict(x) / hp["seeds"]
     else:  # ridge：训练集分位数截尾 + 标准化，NaN → 0
@@ -110,7 +115,8 @@ def fit_predict(algo, Xtr, ytr, wtr, Xtes, hp):
     return [o * s for o in out]
 
 
-def run_fold(d, k, sets, models=MODELS):
+def run_fold(d, k, sets, models=MODELS, keep=None):
+    """keep：可选 dict，传入时 keep[模型名] = 该折训练的模型列表（见 fit_predict）。"""
     lab = d.Target.notna() & ~d.is_test
     ts = d.Timestamp
     vs = fold_start(k)
@@ -139,7 +145,10 @@ def run_fold(d, k, sets, models=MODELS):
         if vn:
             ytr = np.clip(ytr, -10, 10)
         X = d[cols].values
-        preds = fit_predict(algo, X[trm], ytr, wm, [X[m] for _, m in evals], hp)
+        kept = [] if keep is not None else None
+        preds = fit_predict(algo, X[trm], ytr, wm, [X[m] for _, m in evals], hp, kept)
+        if keep is not None:
+            keep[name] = dict(models=kept, cols=cols, vn=vn)
         for (age, m), p in zip(evals, preds):
             pz = p if vn else p / sg[m]   # 统一存到 z 空间
             rows.append(pd.DataFrame({"model": name, "fold": k, "age": age, "Timestamp": ts[m].values,
