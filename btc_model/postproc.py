@@ -78,7 +78,7 @@ def main():
     S = sigma_table()
     W = W.merge(S, on="Timestamp", how="left")
     f = W.fold.values
-    y = W.y.fillna(0).values  # 测试折 y 为 NaN，只在最后事后评估用
+    y = W.y.fillna(0).values  # 测试折 y 为 NaN（不参与任何计算）
     for m in COMBOS["all5"]:
         W[m] = fold_std_norm(W[m].values, f)
     rows, cache = [], {}

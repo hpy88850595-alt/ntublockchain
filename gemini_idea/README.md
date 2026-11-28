@@ -26,7 +26,6 @@ python -m gemini_idea.ensemble       # Module 4+5：融合、后处理、交付�
 在开发环境中，从空的 `outputs/` 重新运行得到的 `submissions/gemini/submission.csv`
 与提交版本逐字节一致（md5 `63426ac4f4cd50b01c53aa38fe89edac`）。
 
-可选：`python -m gemini_idea.posthoc` 用 test.csv 的收盘价事后估算公榜 / 私榜分数（不参与任何选择）；
 `python gemini_idea/build_notebook.py [--execute]` 重新生成 notebook.ipynb。
 
 ## 文件
@@ -41,7 +40,6 @@ python -m gemini_idea.ensemble       # Module 4+5：融合、后处理、交付�
 | `models.py` | Module 3：LightGBM / CatBoost / Ridge / regime_ridge / CNN-GRU |
 | `train.py` | Module 3 入口：特征路由、inner holdout 选超参、OOF 与 test 预测 |
 | `ensemble.py` | Module 4+5：walk-forward 融合、σ 缩放、截断、submission / model.pkl / 报告 |
-| `posthoc.py` | 事后测试期评分 |
 | `build_notebook.py` | 生成 / 执行 notebook.ipynb |
 
 ## 输出

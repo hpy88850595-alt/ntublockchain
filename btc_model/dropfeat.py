@@ -4,7 +4,7 @@ D0 = 当前因子（outputs/fresh 中 A3 三模型，CatBoost 1 个种子）
 D1 = 删 HMM(4) + 自相关/偏度/峰度(4) + zero_vol_96
 D2 = D1 + ret_672, zret_672
 三个变体种子设置相同，走相同流水线：z 归一等权 → park96 截顶 2× → p=3 → 周末权重（walk-forward，用该变体自己的样本外预测估计）。
-规则：第 6–17 折 mean−std 最高且高于 D0 才采用；第 18–23 折确认；测试期只做事后评估。
+规则：第 6–17 折 mean−std 最高且高于 D0 才采用；第 18–23 折确认。
 """
 import glob, json, os, sys
 import numpy as np, pandas as pd

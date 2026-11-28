@@ -59,11 +59,14 @@ def _code_only(src: str) -> str:
     return "".join(out)
 
 
-def static_scan() -> list[str]:
+def static_scan(files: list[Path] | None = None) -> list[str]:
+    """files 默认为本包的 features.py / data.py；也可传入其他方案的特征源码做同样的审计。"""
     here = Path(__file__).parent
+    files = files or [here / fn for fn in FEATURE_SOURCES]
     issues = []
-    for fn in FEATURE_SOURCES:
-        code = _code_only((here / fn).read_text(encoding="utf-8"))
+    for path in files:
+        fn = Path(path).name
+        code = _code_only(Path(path).read_text(encoding="utf-8"))
         for pat, label in FORBIDDEN.items():
             if label and re.search(pat, code, flags=re.M):
                 issues.append(f"{fn}: 出现 {label}")
@@ -95,10 +98,12 @@ def _perturb(df: pd.DataFrame, k: int, mode: str, rng: np.random.Generator) -> p
 
 
 def future_tamper_test(df: pd.DataFrame, cut_rows: list[int], window_rows: int = 40_000,
-                       modes=("nan", "noise", "truncate"), verbose: bool = True) -> pd.DataFrame:
+                       modes=("nan", "noise", "truncate"), verbose: bool = True,
+                       builder=build_features) -> pd.DataFrame:
     """核心防泄露测试。
 
-    df: 拼接后的完整表（RangeIndex）。为加快速度，只取 cut 之前 window_rows 行
+    df: 拼接后的完整表（RangeIndex）。builder(df) -> (特征表, 特征列名)，默认为本包的特征管线。
+    为加快速度，只取 cut 之前 window_rows 行
     作为测试样本（篡改前后用的是同一个子样本，所以对比是公平的；
     window_rows 远大于最长依赖 = 30 天 z-score 窗口 + 7 天因子窗口）。
     """
@@ -109,9 +114,9 @@ def future_tamper_test(df: pd.DataFrame, cut_rows: list[int], window_rows: int =
         hi = min(len(df), cut + 3000)             # 保留 cut 之后的一段，供篡改
         sub = df.iloc[lo:hi].reset_index(drop=True)
         k = cut - lo
-        base, cols = build_features(sub)
+        base, cols = builder(sub)
         for mode in modes:
-            pert, _ = build_features(_perturb(sub, k, mode, rng))
+            pert, _ = builder(_perturb(sub, k, mode, rng))
             a = base.loc[:k].to_numpy()
             b = pert.loc[:k].to_numpy()
             same = np.array_equal(a, b, equal_nan=True)

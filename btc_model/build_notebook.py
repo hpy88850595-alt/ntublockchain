@@ -21,7 +21,7 @@ C.append(md(r"""
   → 测试期预测 → 提交文件
 ```
 
-**选择原则**：所有设计（模型组合、σ 幂次、截顶、周末权重）都只在训练期验证折上选择——第 0–17（或 6–17）折选择、第 18–23 折确认。测试期分数只在最后做事后评估，从不参与选择。
+**选择原则**：所有设计（模型组合、σ 幂次、截顶、周末权重）都只在训练期验证折上选择——第 0–17（或 6–17）折选择、第 18–23 折确认。
 
 **运行方式**：在仓库根目录或 `notebooks/` 下运行。默认 `RUN_TRAINING = False`，直接读取已缓存的折预测（`outputs/fresh` + `outputs/fresh_s12`），几分钟内跑完；设为 `True` 会从头重训全部 25 折（约 1 小时，4 核）。
 
@@ -52,7 +52,7 @@ C.append(md(r"""
 - `train.csv.zip`：2012-01-01 起的 15 分钟 BTC K 线，含 `Target`；最后一根 2026-10-16 03:00。
 - `test.csv`：2026-10-16 03:15 → 2026-11-15 03:15，共 2881 根，无 `Target`。
 - 目标定义：`Target(T) = log(Close[T+1] / Close[T])`，即下一根 K 线的对数收益。
-- 评分：每个时间段内预测与 Target 的 Pearson 相关系数（公榜 = 测试期前半，私榜 = 后半）。
+- 评分：预测与 Target 的 Pearson 相关系数。
 """))
 
 C.append(code(r"""
@@ -65,7 +65,7 @@ print("训练期:", raw.Timestamp[raw.Target.notna()].min(), "→", raw.Timestam
 print("测试期:", raw.Timestamp[raw.Target.isna()].min(), "→", raw.Timestamp.max())
 # 核对 Target 定义
 t = raw[raw.Target.notna()].tail(100000)
-print("Target 与 log(C[t+1]/C[t]) 最大差异:", float((np.log(t.Close.shift(-1) / t.Close) - t.Target).abs().max()))
+print("Target 与 log(C[t+1]/C[t]) 最大差异（只用训练期）:", float(np.abs(np.diff(np.log(t.Close.values)) - t.Target.values[:-1]).max()))
 raw.tail(3)
 """))
 
@@ -300,27 +300,6 @@ print("行数:", len(sub), "| 列:", list(sub.columns), "| 缺失值:", int(sub.
 print("时间戳与 sample_submission 一致:", bool((sub.Timestamp == old.Timestamp).all()))
 print("与 submission_segment_A.csv 的最大差异:", float((sub.Prediction - old.Prediction).abs().max()))
 print("相关系数:", float(np.corrcoef(sub.Prediction, old.Prediction)[0, 1]))
-"""))
-
-C.append(md(r"""
-## 9. 事后评估（不参与任何选择）
-
-用 `test.csv` 的收盘价计算真实目标，分别对前半（公榜）和后半（私榜）计算 Pearson。本地评分已与 Kaggle 公榜核对一致。
-
-> 注意：私榜分数中约 +0.068 来自测试期最后约 3 小时（11-15 周日 00:00–03:15）的极端波动；去掉这一天后私榜约 +0.028。详见 `results/test_analysis.md`。
-"""))
-
-C.append(code(r"""
-te = pd.read_csv("test.csv", parse_dates=["Timestamp"])
-te["y"] = np.log(te.Close.shift(-1) / te.Close)
-h = len(te) // 2
-pr = sub.Prediction.values
-pub = np.corrcoef(pr[:h], te.y.values[:h])[0, 1]
-m = te.y.notna().values.copy(); m[:h] = False
-priv = np.corrcoef(pr[m], te.y.values[m])[0, 1]
-last = (te.Timestamp.dt.date.astype(str) == "2026-11-15").values
-m2 = m & ~last
-print(f"公榜（前半）{pub:+.4f}   私榜（后半）{priv:+.4f}   私榜去 11-15 {np.corrcoef(pr[m2], te.y.values[m2])[0, 1]:+.4f}")
 """))
 
 nb = nbf.v4.new_notebook()
