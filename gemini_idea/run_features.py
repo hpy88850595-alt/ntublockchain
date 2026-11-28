@@ -8,7 +8,8 @@ Module 1 + 2 入口：构建特征 → 防泄露自检 → CV 切分 → 单因�
     python -m gemini_idea.run_features --skip-tamper   # 跳过较慢的篡改测试
 
 输出:
-    outputs/gemini/features.parquet     拼接表上的全部特征 + Timestamp/Target/is_test
+    outputs/gemini/features.parquet     拼接表上的全部候选特征 + Timestamp/Target/is_test
+    outputs/gemini/feature_cols.json    Phase 3 精简后实际入模的特征（train.py 读取）
     results/gemini/feature_report.md    特征清单、篡改测试结果、CV 切分、单因子 IC
 """
 from __future__ import annotations
@@ -16,6 +17,7 @@ from __future__ import annotations
 from gemini_idea.config import SEED, OUT_DIR, REPORT_DIR, set_global_seed  # noqa: I001  (必须最先导入)
 
 import argparse
+import json
 import time
 
 import numpy as np
@@ -25,6 +27,7 @@ from gemini_idea.cv import PurgedEmbargoTimeSeriesSplit, evaluate_oof, pearson, 
 from gemini_idea.data import concat_train_test, load_raw, split_at
 from gemini_idea.features import build_features
 from gemini_idea import leakage
+from gemini_idea.selection import CORR_MAX, select_features
 
 
 def feature_ic_table(train_df: pd.DataFrame, feature_cols: list[str],
@@ -105,6 +108,14 @@ def main() -> None:
     base_md = results_to_markdown(baselines)
     print(base_md)
 
+    # ---------------- Phase 3：因子精简（只用 F0 训练截止点之前的数据） ----------------
+    cutoff = train_df["Timestamp"].iloc[folds[0][0][-1] + 1]
+    selected, sel_tab = select_features(train_df, feature_cols, cutoff)
+    (OUT_DIR / "feature_cols.json").write_text(json.dumps(selected, indent=1), encoding="utf-8")
+    n_base = sum(not c.startswith(("z_inter_", "cal_")) for c in selected)
+    print(f"因子精简：候选 {len(feature_cols)} → 入选 {len(selected)}（基础 {n_base} + 交互/日历 "
+          f"{len(selected) - n_base}），筛选数据截止 {cutoff}")
+
     ic = feature_ic_table(train_df, feature_cols, splitter)
     st = stationarity_table(train_df, feature_cols)
 
@@ -129,7 +140,13 @@ def main() -> None:
               ic.head(30).to_markdown(index=False, floatfmt="+.4f"), "",
               "## 平稳性诊断（2018 起各年均值极差 / 标准差范围，前 15 个均值极差最大者）", "",
               st.sort_values("yearly_mean_range", ascending=False).head(15).to_markdown(floatfmt=".3f"), "",
-              "## 全部特征", "", ", ".join(f"`{c}`" for c in feature_cols), ""]
+              "## Phase 3 因子精简", "",
+              f"只用 `{cutoff}` 之前（第一个 CV 验证块的 embargo 之前）的训练数据：符号一致性 ≤ 3 且年度漂移高于中位数的剔除，"
+              f"再按 |IC| 贪心去除 |corr| > {CORR_MAX} 的共线因子；交互因子与日历编码始终保留。", "",
+              f"候选 {len(feature_cols)} → **入选 {len(selected)}**（基础因子 {n_base}，交互 + 日历 {len(selected) - n_base}）。", "",
+              sel_tab.to_markdown(floatfmt="+.4f"), "",
+              "## 入选特征", "", ", ".join(f"`{c}`" for c in selected), "",
+              "## 全部候选特征", "", ", ".join(f"`{c}`" for c in feature_cols), ""]
     (REPORT_DIR / "feature_report.md").write_text("\n".join(lines), encoding="utf-8")
     ic.to_csv(REPORT_DIR / "feature_ic.csv", index=False)
     print(f"完成，总用时 {time.time() - t:.1f}s；报告 → {REPORT_DIR / 'feature_report.md'}")

@@ -51,8 +51,22 @@ D. 量价背离与流动性（Volume–price & liquidity）
    - ``corr_rv_<w>``：rolling_corr(ret, Δlog V)
    - ``amihud_<w>``：Amihud (2002) 非流动性 log mean(|ret| / (V·C + ε))
    - ``vdir_<w>``：成交量加权方向 Σ sign(r)·V / Σ V（主动买卖压力代理）
-E. 日历（不做 z-score）：时段与星期的 sin/cos 编码。它们本身有界、平稳、
-   由时间戳确定，不依赖任何价格数据，因此是唯一未经 z-score 的特征。
+E. 日历（不做 z-score）：时段与星期的 sin/cos 编码，以及 Phase 3 新增的
+   **资金费率结算周期编码** ``cal_funding_sin/cos``（永续合约 UTC 00:00 / 08:00 /
+   16:00 结算，周期 8 小时，cos = 1 落在结算后第一根 K 线）。它们本身有界、
+   平稳、由时间戳确定，不依赖任何价格数据，因此不做 z-score。
+F. Phase 3：微观信号 × 市场体制的二阶交互（``z_inter_*``）。两个**已经因果
+   标准化**的 z 因子相乘，再做一次同样的 30 天因果 z-score（shift(1)、±5 截断）：
+   - ``inter_mom_volratio`` = z_mom_15m × z_volratio_rv_4_96：短期波动率扩张时，
+     15 分钟动量从"反转"转向"顺势"的条件效应
+   - ``inter_clpos_trend``  = z_clpos × z_ema_dev_96：收盘极值在中期趋势偏离下的方向
+   - ``inter_body_vsurp``   = z_body × z_vsurp_96：放量突破 vs 缩量假突破
+   - ``inter_rev_regime``   = z_mom_30m × z_mom_24h：短长周期动量共振 vs 背离
+   - ``inter_funding_vsurp`` = z_vsurp_96 × cal_funding_cos：结算前后的成交量潮汐
+   - ``inter_funding_clpos`` = z_clpos × cal_funding_cos：结算前后的收盘位置效应
+
+因子精简（Phase 3）不在本文件中完成：本文件只做**不看标签**的特征计算；
+用到 Target 的筛选逻辑放在 ``selection.py``，并且只使用第一个 CV 验证块之前的数据。
 """
 from __future__ import annotations
 
@@ -65,6 +79,8 @@ EPS = 1e-8
 Z_WINDOW = 30 * BARS_PER_DAY     # 因果 z-score 回看窗口：30 天
 Z_MIN_PERIODS = 7 * BARS_PER_DAY
 Z_CLIP = 5.0
+
+FUNDING_PERIOD_MIN = 8 * 60      # 资金费率结算周期：8 小时
 
 HORIZONS = {"15m": 1, "30m": 2, "1h": 4, "4h": 16, "12h": 48, "24h": 96, "7d": 672}
 VOL_WINDOWS = [16, 96, 672]       # 4h / 1d / 7d
@@ -180,12 +196,32 @@ def calendar_features(ts: pd.Series) -> pd.DataFrame:
     ts = pd.to_datetime(ts)
     minute_of_day = ts.dt.hour * 60 + ts.dt.minute
     dow = ts.dt.dayofweek
+    funding_phase = (minute_of_day % FUNDING_PERIOD_MIN) / FUNDING_PERIOD_MIN   # 0 = 00:00/08:00/16:00
     return pd.DataFrame({
         "cal_tod_sin": np.sin(2 * np.pi * minute_of_day / 1440),
         "cal_tod_cos": np.cos(2 * np.pi * minute_of_day / 1440),
         "cal_dow_sin": np.sin(2 * np.pi * dow / 7),
         "cal_dow_cos": np.cos(2 * np.pi * dow / 7),
+        "cal_funding_sin": np.sin(2 * np.pi * funding_phase),
+        "cal_funding_cos": np.cos(2 * np.pi * funding_phase),
     }, index=ts.index)
+
+
+def interaction_features(z: pd.DataFrame, cal: pd.DataFrame) -> pd.DataFrame:
+    """Phase 3：6 个"微观信号 × 市场体制"交互因子。
+
+    输入 z 是已经因果标准化的因子（只用 ≤ t 的数据），乘积仍是因果的；再做一次
+    30 天因果 z-score（统计量 shift(1)，常数 ±5 截断）使其局部平稳。
+    """
+    raw = pd.DataFrame({
+        "inter_mom_volratio": z["z_mom_15m"] * z["z_volratio_rv_4_96"],
+        "inter_clpos_trend": z["z_clpos"] * z["z_ema_dev_96"],
+        "inter_body_vsurp": z["z_body"] * z["z_vsurp_96"],
+        "inter_rev_regime": z["z_mom_30m"] * z["z_mom_24h"],
+        "inter_funding_vsurp": z["z_vsurp_96"] * cal["cal_funding_cos"],
+        "inter_funding_clpos": z["z_clpos"] * cal["cal_funding_cos"],
+    }, index=z.index)
+    return causal_zscore(raw)
 
 
 def aux_columns(df: pd.DataFrame) -> pd.DataFrame:
@@ -198,12 +234,14 @@ def aux_columns(df: pd.DataFrame) -> pd.DataFrame:
 def build_features(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
     """完整特征管线：OHLCV（已按时间升序拼接）→ 特征表。
 
-    返回 (特征表, 特征列名列表)。特征表与 df 行对齐，额外含 aux_* 辅助列。
+    返回 (特征表, 全部候选特征列名)。特征表与 df 行对齐，额外含 aux_* 辅助列。
+    实际进入模型的子集由 selection.py 决定（见 outputs/gemini/feature_cols.json）。
     """
     raw = raw_alphas(df)
     z = causal_zscore(raw)
     cal = calendar_features(df["Timestamp"])
-    feats = pd.concat([z, cal], axis=1).astype("float32")
+    inter = interaction_features(z, cal)
+    feats = pd.concat([z, inter, cal], axis=1).astype("float32")
     feature_cols = list(feats.columns)
     feats = pd.concat([feats, aux_columns(df).astype("float32")], axis=1)
     return feats, feature_cols

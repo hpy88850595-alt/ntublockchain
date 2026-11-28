@@ -22,7 +22,8 @@ A. LightGBM / CatBoost：Huber 损失，max_depth 4，大叶子样本数，列�
    用来压制金融数据里的噪声过拟合。
 B. Ridge：折内 1% / 99% 分位 Winsorize + 折内 StandardScaler（只在训练折上拟合），
    高偏差低方差，捕捉线性结构。
-C. 1D-CNN + GRU：输入过去 16 根 K 线的特征序列，直接以**负 Pearson 相关**为损失。
+C. 1D-CNN + GRU（+ NLinear 线性跳连）：输入过去 16 根 K 线的特征序列。
+   Phase 4：损失为**96 步局部窗口内的负 Pearson 均值**（Windowed Local IC Loss）。
 """
 from __future__ import annotations
 
@@ -48,44 +49,17 @@ def _x(frame: pd.DataFrame, cols: list[str]) -> np.ndarray:
     return frame[cols].to_numpy(dtype="float32")
 
 
-def _best_k(scores: dict) -> object:
-    """holdout ρ 最高的选择；并列时取先出现者（网格按"更简单优先"排列）。"""
-    return max(scores, key=lambda k: scores[k])
-
-
-# ---------------------------------------------------------------------------
-# Phase 2：指数时间衰减样本权重
-# ---------------------------------------------------------------------------
-def time_decay_weights(frame: pd.DataFrame, half_life_days: float | None) -> np.ndarray | None:
-    """w = exp(−ln2 · Δd / half_life)，Δd = 样本距本次训练集**截止时间**的天数。
-
-    截止时间取训练集自身的最后一个时间戳（inner fit、refit、final 各自不同），
-    因此权重只依赖训练集内部的信息，不涉及验证块或 test。
-    """
-    if half_life_days is None:
-        return None
-    ts = frame["Timestamp"]
-    dd = (ts.iloc[-1] - ts).dt.total_seconds().to_numpy() / 86400.0
-    return np.exp(-np.log(2.0) * dd / half_life_days)
-
-
-class _WindowMixin:
-    """window=None：使用全部训练数据；window=N：只用训练集最后 N 行（近期专精模型）。"""
-    window: int | None = None
-    half_lives: tuple = (None,)
-
-    def _win(self, frame):
-        return frame if self.window is None else frame.iloc[-self.window:]
+def _best_k(scores: dict[int, float]) -> int:
+    return max(scores, key=lambda k: (scores[k], -k))
 
 
 # ---------------------------------------------------------------------------
 # A1. LightGBM
 # ---------------------------------------------------------------------------
-class LGBModel(_WindowMixin):
+class LGBModel:
     name = "lgb"
     max_rounds = 2000
     step = 50
-    half_lives = (270, 365)          # Phase 2：在 inner holdout 上与轮数联合选择
     params = dict(
         objective="huber", alpha=1.0,               # Huber δ = 1（目标已归一化，单位为 σ）
         learning_rate=0.02, max_depth=4, num_leaves=15,
@@ -96,34 +70,27 @@ class LGBModel(_WindowMixin):
 
     def __init__(self, cols):
         self.cols = cols
-        self.best = None            # (half_life, rounds)
+        self.best_rounds = None
         self.model = None
 
-    @property
-    def best_rounds(self):
-        return self.best[1]
-
-    def _train(self, frame, rounds, hl):
+    def _train(self, frame, rounds):
         import lightgbm as lgb
-        set_global_seed(SEED)
-        frame = self._win(frame)
-        ds = lgb.Dataset(_x(frame, self.cols), norm_target(frame),
-                         weight=time_decay_weights(frame, hl), free_raw_data=True)
+        ds = lgb.Dataset(_x(frame, self.cols), norm_target(frame), free_raw_data=True)
         return lgb.train(self.params, ds, num_boost_round=rounds)
 
     def fit(self, tr, ho):
+        set_global_seed(SEED)
+        m = self._train(tr, self.max_rounds)
         y_ho, x_ho = norm_target(ho), _x(ho, self.cols)
-        scores, models = {}, {}
-        for hl in self.half_lives:
-            m = models[hl] = self._train(tr, self.max_rounds, hl)
-            for k in range(self.step * 2, self.max_rounds + 1, self.step):
-                scores[(hl, k)] = pearson(y_ho, m.predict(x_ho, num_iteration=k))
-        self.best = _best_k(scores)
-        self.model = models[self.best[0]]
+        scores = {k: pearson(y_ho, m.predict(x_ho, num_iteration=k))
+                  for k in range(self.step * 2, self.max_rounds + 1, self.step)}
+        self.best_rounds = _best_k(scores)
+        self.model = m
         return scores
 
     def refit(self, full):
-        self.model = self._train(full, self.best_rounds, self.best[0])
+        set_global_seed(SEED)
+        self.model = self._train(full, self.best_rounds)
 
     def predict(self, frame):
         return self.model.predict(_x(frame, self.cols), num_iteration=self.best_rounds)
@@ -132,28 +99,16 @@ class LGBModel(_WindowMixin):
         return pd.Series(self.model.feature_importance("gain"), index=self.cols)
 
     def state(self):
-        return dict(model_str=self.model.model_to_string(), half_life=self.best[0],
-                    best_rounds=self.best_rounds, window=self.window)
-
-
-class LGBRecentModel(LGBModel):
-    """Phase 2：近 1 年滑动窗口专精模型。只用训练集最后 35,040 根（≈365 天），
-    数据量小，所以树更浅、叶子样本数更小；窗口本身已是"近期"，不再叠加时间衰减。"""
-    name = "lgb_recent"
-    window = 365 * 96
-    max_rounds = 1000
-    half_lives = (None,)
-    params = dict(LGBModel.params, max_depth=3, num_leaves=7, min_child_samples=500)
+        return dict(model_str=self.model.model_to_string(), best_rounds=self.best_rounds)
 
 
 # ---------------------------------------------------------------------------
 # A2. CatBoost
 # ---------------------------------------------------------------------------
-class CatModel(_WindowMixin):
+class CatModel:
     name = "cat"
     max_rounds = 2000
     step = 50
-    half_lives = (270, 365)
     params = dict(
         loss_function="Huber:delta=1.0", learning_rate=0.03, depth=4,
         grow_policy="Depthwise", min_data_in_leaf=2000, rsm=0.6,
@@ -164,36 +119,31 @@ class CatModel(_WindowMixin):
 
     def __init__(self, cols):
         self.cols = cols
-        self.best = None
+        self.best_rounds = None
         self.model = None
 
-    @property
-    def best_rounds(self):
-        return self.best[1]
-
-    def _train(self, frame, rounds, hl):
+    def _train(self, frame, rounds):
         from catboost import CatBoostRegressor
-        set_global_seed(SEED)
-        frame = self._win(frame)
         m = CatBoostRegressor(iterations=rounds, **self.params)
-        m.fit(_x(frame, self.cols), norm_target(frame), sample_weight=time_decay_weights(frame, hl))
+        m.fit(_x(frame, self.cols), norm_target(frame))
         return m
 
     def fit(self, tr, ho):
-        y_ho, x_ho = norm_target(ho), _x(ho, self.cols)
-        scores, models = {}, {}
-        for hl in self.half_lives:
-            m = models[hl] = self._train(tr, self.max_rounds, hl)
-            for i, p in enumerate(m.staged_predict(x_ho, eval_period=self.step), 1):
-                k = i * self.step
-                if k >= self.step * 2:
-                    scores[(hl, k)] = pearson(y_ho, p)
-        self.best = _best_k(scores)
-        self.model = models[self.best[0]]
+        set_global_seed(SEED)
+        m = self._train(tr, self.max_rounds)
+        y_ho = norm_target(ho)
+        scores = {}
+        for i, p in enumerate(m.staged_predict(_x(ho, self.cols), eval_period=self.step), 1):
+            k = i * self.step
+            if k >= self.step * 2:
+                scores[k] = pearson(y_ho, p)
+        self.best_rounds = _best_k(scores)
+        self.model = m
         return scores
 
     def refit(self, full):
-        self.model = self._train(full, self.best_rounds, self.best[0])
+        set_global_seed(SEED)
+        self.model = self._train(full, self.best_rounds)
 
     def predict(self, frame):
         x = _x(frame, self.cols)
@@ -205,20 +155,19 @@ class CatModel(_WindowMixin):
         return pd.Series(self.model.get_feature_importance(), index=self.cols)
 
     def state(self):
-        return dict(model=self.model, half_life=self.best[0], best_rounds=self.best_rounds)
+        return dict(model=self.model, best_rounds=self.best_rounds)
 
 
 # ---------------------------------------------------------------------------
 # B. Ridge
 # ---------------------------------------------------------------------------
-class RidgeModel(_WindowMixin):
+class RidgeModel:
     name = "ridge"
     alphas = [1e1, 1e2, 1e3, 1e4, 1e5]
-    half_lives = (270, 365)
 
     def __init__(self, cols):
         self.cols = cols
-        self.best = None            # (half_life, alpha)
+        self.alpha = None
 
     def _prep_fit(self, frame):
         from sklearn.preprocessing import StandardScaler
@@ -231,49 +180,62 @@ class RidgeModel(_WindowMixin):
         x = np.nan_to_num(_x(frame, self.cols).astype("float64"), nan=0.0)
         return self.scaler.transform(np.clip(x, self.lo, self.hi))
 
-    def _train(self, frame, alpha, hl):
+    def _train(self, frame, alpha):
         from sklearn.linear_model import Ridge
-        frame = self._win(frame)
         x = self._prep_fit(frame)
-        return Ridge(alpha=alpha).fit(x, norm_target(frame), sample_weight=time_decay_weights(frame, hl))
+        return Ridge(alpha=alpha).fit(x, norm_target(frame))
 
     def fit(self, tr, ho):
         scores = {}
         y_ho = norm_target(ho)
-        for hl in self.half_lives:
-            for a in self.alphas:
-                m = self._train(tr, a, hl)
-                scores[(hl, a)] = pearson(y_ho, m.predict(self._prep(ho)))
-        self.best = _best_k(scores)
-        self.model = self._train(tr, self.best[1], self.best[0])
+        for a in self.alphas:
+            m = self._train(tr, a)
+            scores[a] = pearson(y_ho, m.predict(self._prep(ho)))
+        self.alpha = max(scores, key=lambda a: (scores[a], a))
+        self.model = self._train(tr, self.alpha)
         return scores
 
     def refit(self, full):
-        self.model = self._train(full, self.best[1], self.best[0])
+        self.model = self._train(full, self.alpha)
 
     def predict(self, frame):
         return self.model.predict(self._prep(frame))
 
     def state(self):
-        return dict(model=self.model, scaler=self.scaler, lo=self.lo, hi=self.hi,
-                    half_life=self.best[0], alpha=self.best[1], window=self.window)
-
-
-class RidgeRecentModel(RidgeModel):
-    """Phase 2：近 1 年滑动窗口 Ridge（最后 35,040 根，不叠加时间衰减）。"""
-    name = "ridge_recent"
-    window = 365 * 96
-    half_lives = (None,)
+        return dict(model=self.model, scaler=self.scaler, lo=self.lo, hi=self.hi, alpha=self.alpha)
 
 
 # ---------------------------------------------------------------------------
 # C. 1D-CNN + GRU，负 Pearson 损失
 # ---------------------------------------------------------------------------
+LOCAL_WIN = 96          # Phase 4：局部相关窗口 = 96 根（24 小时）
+
+
 def neg_pearson_loss(pred, target, eps: float = 1e-8):
-    """L = −ρ(pred, target)。对预测的平移与缩放不变，与竞赛指标完全一致。"""
+    """全局版本：L = −ρ(pred, target)。保留作对照，训练已改用 local_neg_pearson_loss。"""
     p = pred - pred.mean()
     t = target - target.mean()
     return -(p * t).sum() / (p.norm() * t.norm() + eps)
+
+
+def local_neg_pearson_loss(pred, target, win: int = LOCAL_WIN, eps: float = 1e-8):
+    """Phase 4：Windowed Local IC Loss。
+
+    pred / target 由若干段**时间上连续**的 win 根样本首尾拼接而成（长度 = n_chunks × win）。
+    每段内部各自去均值、计算 Pearson，再对各段取平均：
+
+        L = −mean_c ρ(pred_c, target_c)
+
+    在随机打乱的全局 batch 上算 ρ 时，模型可以靠"区分牛熊 / 高低波动时段"
+    （跨时段的均值与方差差异）拿到相关性；局部窗口内去均值后这部分被消除，
+    模型只能靠同一天内的相对排序得分。
+    """
+    p = pred.view(-1, win)
+    t = target.view(-1, win)
+    p = p - p.mean(dim=1, keepdim=True)
+    t = t - t.mean(dim=1, keepdim=True)
+    rho = (p * t).sum(dim=1) / (p.norm(dim=1) * t.norm(dim=1) + eps)
+    return -rho.mean()
 
 
 def _build_net(n_feat: int, hidden: int = 32, dropout: float = 0.2):
@@ -287,13 +249,17 @@ def _build_net(n_feat: int, hidden: int = 32, dropout: float = 0.2):
             self.gru = nn.GRU(hidden, hidden, batch_first=True)
             self.drop = nn.Dropout(dropout)
             self.head = nn.Linear(hidden, 1)
-            self.skip = nn.Linear(n_feat, 1)                            # 最后一根的线性捷径（NLinear 思想）
+            # NLinear / DLinear 式线性残差跳连：最后一个时间步的特征直接线性映射到输出。
+            # 即使 CNN-GRU 分支在强噪声下梯度很弱，这条线性通路仍能提供稳定梯度，
+            # 防止训练在第 1 个 epoch 就坍缩到常数输出。
+            self.skip = nn.Linear(n_feat, 1)
 
         def forward(self, x):                                           # x: (B, L, F)
             h = nn.functional.pad(x.transpose(1, 2), (2, 0))           # 只在左侧（过去）补齐
             h = self.act(self.conv(h)).transpose(1, 2)                  # (B, L, H)
             _, hn = self.gru(h)
-            return self.head(self.drop(hn[-1])).squeeze(-1) + self.skip(x[:, -1]).squeeze(-1)
+            gru_head = self.head(self.drop(hn[-1])).squeeze(-1)
+            return gru_head + self.skip(x[:, -1]).squeeze(-1)          # out = gru_head + linear_skip(x[:, -1])
 
     return CNNGRU()
 
@@ -303,7 +269,8 @@ class NNModel:
     全部是 ≤ i 的历史行，所以不会看到未来。"""
     name = "nn"
     seq_len = 16
-    batch = 2048
+    local_win = LOCAL_WIN
+    chunks_per_batch = 32           # 每个 batch = 32 段 × 96 根 = 3,072 个样本
     max_epochs = 12
     lr = 1e-3
     weight_decay = 1e-4
@@ -347,12 +314,18 @@ class NNModel:
         net = _build_net(len(self.cols))
         opt = torch.optim.AdamW(net.parameters(), lr=self.lr, weight_decay=self.weight_decay)
         scores, best_state, n = {}, None, len(rows)
+        W = self.local_win
+        offs = torch.arange(W)
         for ep in range(1, self.max_epochs + 1):
             net.train()
-            perm = torch.randperm(n, generator=gen)
-            for s in range(0, n - self.batch + 1, self.batch):
-                b = perm[s:s + self.batch]
-                loss = neg_pearson_loss(net(self._windows(rows[b.numpy()])), y[b])
+            # 每个 epoch：随机起点偏移 → 把训练段切成不重叠的连续 96 根小段 → 打乱小段顺序。
+            # tr 是时间上连续的一段（行号连续），所以每个小段都是真实连续的 24 小时。
+            shift = int(torch.randint(0, W, (1,), generator=gen))
+            starts = torch.arange(shift, n - W + 1, W)
+            starts = starts[torch.randperm(len(starts), generator=gen)]
+            for s in range(0, len(starts) - self.chunks_per_batch + 1, self.chunks_per_batch):
+                pos = (starts[s:s + self.chunks_per_batch, None] + offs[None, :]).reshape(-1)
+                loss = local_neg_pearson_loss(net(self._windows(rows[pos.numpy()])), y[pos], W)
                 opt.zero_grad()
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
