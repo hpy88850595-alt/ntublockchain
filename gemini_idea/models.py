@@ -18,13 +18,12 @@ BTC 的收益方差随时间变化剧烈，直接拟合原始 Target 时，少�
 留出最后 90 天作为 inner holdout（中间同样隔 96 根），在 inner holdout 上按
 Pearson 选轮数 / α / epoch，再用全部训练折重训。验证块从不参与任何选择。
 
-A. LightGBM / CatBoost：Huber 损失，max_depth 4，大叶子样本数，强正则。
-   列采样降到 **0.25**（LightGBM ``colsample_bytree`` / CatBoost ``rsm``）：每棵树
-   只能看到约 1/4 的特征，``z_clpos`` / ``z_body`` 这类全局最强的均值回归因子
-   无法在每棵树里都抢占分裂，体制交互因子与成交量因子得到更多被选中的机会。
+A. LightGBM / CatBoost：第一版超参（Huber，max_depth 4，大叶子样本数，列采样 0.6）。
+   v4 曾把列采样降到 0.25，CatBoost F2 从 +0.062 跌到 +0.021，已回滚。
+   与第一版的区别：训练标签截断 ±5（第一版 ±8），输入为全部 81 个特征。
 B. Ridge：折内 1% / 99% 分位 Winsorize + 折内 StandardScaler（只在训练折上拟合），
    高偏差低方差，捕捉线性结构。
-   ``regime_ridge``：低维交互专家，只用 12 个体制交互 / 低共线性因子
+   ``regime_ridge``：低维交互专家，只用 16 个体制交互 / 低共线性因子
    （``REGIME_COLS``），强 L2 正则，让线性模型把交互因子的信号直接传到融合层。
 C. 1D-CNN + GRU（第一版，含最后一步的线性跳连）：输入过去 16 根 K 线的特征序列，
    以全局 batch 上的**负 Pearson 相关**为损失。只使用第一版的 72 个特征（``BASE_COLS``），
@@ -45,11 +44,12 @@ SIGMA_COL = "aux_sigma_ewm1d"
 Y_CLIP = 5.0      # GBDT / Ridge：训练标签 clip(Target/σ, −5, 5)
 NN_Y_CLIP = 8.0   # NN 保持第一版的 ±8，确保与第一版完全一致
 
-# 低维交互专家使用的 12 个特征
+# 低维交互专家使用的 16 个特征
 REGIME_COLS = [
     "z_inter_mom_volratio", "z_inter_mom30_volratio", "z_inter_clpos_trend", "z_inter_body_vsurp",
     "z_inter_rev_regime", "z_vsurp_96", "z_dlogv_96", "z_amihud_96", "z_corr_cv_16",
     "z_clpos_ewm4", "z_volratio_rv_4_96", "cal_dow_cos",
+    "z_inter_clpos_volratio", "z_inter_body_volratio", "z_inter_mom_vsurp", "z_inter_clpos_vsurp",
 ]
 
 
@@ -85,7 +85,7 @@ class LGBModel:
     params = dict(
         objective="huber", alpha=1.0,               # Huber δ = 1（目标已归一化，单位为 σ）
         learning_rate=0.02, max_depth=4, num_leaves=15,
-        min_child_samples=2500, colsample_bytree=0.25,
+        min_child_samples=2000, colsample_bytree=0.6,
         subsample=0.7, subsample_freq=1, reg_lambda=10.0,
         n_jobs=N_THREADS, verbose=-1, **LGB_SEED_PARAMS,
     )
@@ -133,8 +133,8 @@ class CatModel:
     step = 50
     params = dict(
         loss_function="Huber:delta=1.0", learning_rate=0.03, depth=4,
-        grow_policy="Depthwise", min_data_in_leaf=2000, rsm=0.25,
-        l2_leaf_reg=15.0, bootstrap_type="Bernoulli", subsample=0.7,
+        grow_policy="Depthwise", min_data_in_leaf=2000, rsm=0.6,
+        l2_leaf_reg=10.0, bootstrap_type="Bernoulli", subsample=0.7,
         thread_count=N_THREADS, verbose=False, allow_writing_files=False,
         **CAT_SEED_PARAMS,
     )
@@ -229,7 +229,7 @@ class RidgeModel:
 
 
 class RegimeRidgeModel(RidgeModel):
-    """低维交互专家：只用 REGIME_COLS 的 12 个特征，α 网格偏向强正则。
+    """低维交互专家：只用 REGIME_COLS 的 16 个特征，α 网格偏向强正则。
     预处理（折内 Winsorize + StandardScaler）与训练方式与 RidgeModel 相同。"""
     name = "regime_ridge"
     alphas = [1e3, 1e4, 1e5, 5e5]

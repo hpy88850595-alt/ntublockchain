@@ -1,7 +1,7 @@
 # gemini-idea · Module 1 + 2 特征报告
 
 - 拼接表：521,486 行；train 518,605 行，test 2,881 行；test 起点 `2026-10-16 03:15:00`
-- 特征数：77（73 个因果 z-score 因子 + 4 个日历编码）
+- 特征数：81（77 个因果 z-score 因子 + 4 个日历编码）
 - 因果 z-score 窗口：30 天（2880 根），统计量 shift(1) 不含当前行，常数截断 ±5
 - test 区间特征：无 NaN / Inf
 
@@ -11,21 +11,21 @@
 
 | cut_ts              | mode     |   rows_checked |   n_features |   mismatched_cols | identical   | sensitive   |
 |:--------------------|:---------|---------------:|-------------:|------------------:|:------------|:------------|
-| 2026-10-16 03:00:00 | nan      |          40001 |           77 |                 0 | True        | True        |
-| 2026-10-16 03:00:00 | noise    |          40001 |           77 |                 0 | True        | True        |
-| 2026-10-16 03:00:00 | truncate |          40001 |           77 |                 0 | True        | True        |
-| 2026-10-16 03:15:00 | nan      |          40001 |           77 |                 0 | True        | True        |
-| 2026-10-16 03:15:00 | noise    |          40001 |           77 |                 0 | True        | True        |
-| 2026-10-16 03:15:00 | truncate |          40001 |           77 |                 0 | True        | True        |
-| 2026-10-23 10:15:00 | nan      |          40001 |           77 |                 0 | True        | True        |
-| 2026-10-23 10:15:00 | noise    |          40001 |           77 |                 0 | True        | True        |
-| 2026-10-23 10:15:00 | truncate |          40001 |           77 |                 0 | True        | True        |
-| 2026-10-31 03:15:00 | nan      |          40001 |           77 |                 0 | True        | True        |
-| 2026-10-31 03:15:00 | noise    |          40001 |           77 |                 0 | True        | True        |
-| 2026-10-31 03:15:00 | truncate |          40001 |           77 |                 0 | True        | True        |
-| 2026-11-14 15:00:00 | nan      |          40001 |           77 |                 0 | True        | True        |
-| 2026-11-14 15:00:00 | noise    |          40001 |           77 |                 0 | True        | True        |
-| 2026-11-14 15:00:00 | truncate |          40001 |           77 |                 0 | True        | True        |
+| 2026-10-16 03:00:00 | nan      |          40001 |           81 |                 0 | True        | True        |
+| 2026-10-16 03:00:00 | noise    |          40001 |           81 |                 0 | True        | True        |
+| 2026-10-16 03:00:00 | truncate |          40001 |           81 |                 0 | True        | True        |
+| 2026-10-16 03:15:00 | nan      |          40001 |           81 |                 0 | True        | True        |
+| 2026-10-16 03:15:00 | noise    |          40001 |           81 |                 0 | True        | True        |
+| 2026-10-16 03:15:00 | truncate |          40001 |           81 |                 0 | True        | True        |
+| 2026-10-23 10:15:00 | nan      |          40001 |           81 |                 0 | True        | True        |
+| 2026-10-23 10:15:00 | noise    |          40001 |           81 |                 0 | True        | True        |
+| 2026-10-23 10:15:00 | truncate |          40001 |           81 |                 0 | True        | True        |
+| 2026-10-31 03:15:00 | nan      |          40001 |           81 |                 0 | True        | True        |
+| 2026-10-31 03:15:00 | noise    |          40001 |           81 |                 0 | True        | True        |
+| 2026-10-31 03:15:00 | truncate |          40001 |           81 |                 0 | True        | True        |
+| 2026-11-14 15:00:00 | nan      |          40001 |           81 |                 0 | True        | True        |
+| 2026-11-14 15:00:00 | noise    |          40001 |           81 |                 0 | True        | True        |
+| 2026-11-14 15:00:00 | truncate |          40001 |           81 |                 0 | True        | True        |
 
 ## CV 切分（5 折扩展窗口，purge 1 + embargo 96）
 
@@ -69,16 +69,16 @@
 | z_mom_7d               | +0.0093 | -0.0052 | +0.0058 | +0.0057 | +0.0220 |   +0.0075 |                  4 |        +0.0000 |
 | z_amihud_16            | +0.0080 | +0.0020 | -0.0006 | +0.0241 | +0.0029 |   +0.0073 |                  4 |        +0.0000 |
 | z_inter_clpos_trend    | +0.0171 | +0.0100 | +0.0082 | +0.0091 | -0.0090 |   +0.0071 |                  4 |        +0.0000 |
+| z_inter_body_volratio  | -0.0052 | +0.0117 | +0.0051 | +0.0001 | +0.0234 |   +0.0070 |                  4 |        +0.0000 |
 | z_acc_15m              | -0.0040 | -0.0270 | -0.0213 | -0.0021 | +0.0195 |   -0.0070 |                  4 |        +0.0000 |
 | z_lower_ewm4           | -0.0155 | -0.0085 | -0.0029 | -0.0089 | +0.0023 |   -0.0067 |                  4 |        +0.0000 |
 | z_inter_mom_volratio   | +0.0009 | -0.0044 | +0.0045 | -0.0052 | +0.0367 |   +0.0065 |                  3 |        +0.0000 |
 | cal_dow_cos            | +0.0199 | +0.0061 | +0.0146 | -0.0024 | -0.0065 |   +0.0063 |                  3 |        +0.0000 |
 | z_volratio_rv_4_96     | +0.0147 | +0.0088 | -0.0090 | +0.0067 | +0.0101 |   +0.0063 |                  4 |        +0.0000 |
 | z_vsurp_672            | +0.0107 | +0.0020 | +0.0105 | -0.0042 | +0.0106 |   +0.0059 |                  4 |        +0.0000 |
+| z_inter_clpos_vsurp    | -0.0142 | +0.0058 | -0.0189 | +0.0039 | -0.0057 |   -0.0058 |                  3 |        +0.0000 |
 | z_rv_96                | -0.0203 | -0.0112 | +0.0066 | -0.0153 | +0.0115 |   -0.0058 |                  3 |        +0.0000 |
 | z_amihud_672           | +0.0121 | -0.0055 | +0.0023 | +0.0172 | +0.0025 |   +0.0057 |                  4 |        +0.0000 |
-| z_acc_30m              | -0.0178 | -0.0199 | -0.0034 | -0.0111 | +0.0240 |   -0.0056 |                  4 |        +0.0000 |
-| cal_dow_sin            | +0.0024 | -0.0032 | -0.0043 | -0.0193 | -0.0036 |   -0.0056 |                  4 |        +0.0000 |
 
 ## 平稳性诊断（2018 起各年均值极差 / 标准差范围，前 15 个均值极差最大者）
 
@@ -102,4 +102,4 @@
 
 ## 全部特征
 
-`z_mom_15m`, `z_acc_15m`, `z_mom_30m`, `z_acc_30m`, `z_mom_1h`, `z_acc_1h`, `z_mom_4h`, `z_acc_4h`, `z_mom_12h`, `z_acc_12h`, `z_mom_24h`, `z_acc_24h`, `z_mom_7d`, `z_acc_7d`, `z_ret_lag1`, `z_ret_lag2`, `z_rsi_dev_14`, `z_rsi_dev_56`, `z_rsi_dev_96`, `z_ema_dev_16`, `z_ema_dev_96`, `z_ema_dev_672`, `z_vnmom_1h`, `z_vnmom_4h`, `z_vnmom_24h`, `z_gk_16`, `z_park_16`, `z_gk_96`, `z_park_96`, `z_gk_672`, `z_park_672`, `z_rv_16`, `z_rv_96`, `z_rv_672`, `z_hl_ratio`, `z_hl_ratio_ewm16`, `z_volratio_gk_16_672`, `z_volratio_gk_96_672`, `z_volratio_rv_4_96`, `z_volratio_rv_16_672`, `z_body`, `z_body_ewm4`, `z_body_ewm16`, `z_upper`, `z_upper_ewm4`, `z_upper_ewm16`, `z_lower`, `z_lower_ewm4`, `z_lower_ewm16`, `z_clpos`, `z_clpos_ewm4`, `z_clpos_ewm16`, `z_shadow_imb_ewm16`, `z_dlogv_1`, `z_dlogv_4`, `z_dlogv_96`, `z_vsurp_96`, `z_vsurp_672`, `z_corr_cv_16`, `z_corr_rv_16`, `z_corr_cv_96`, `z_corr_rv_96`, `z_corr_absr_v_96`, `z_amihud_16`, `z_amihud_96`, `z_amihud_672`, `z_vdir_16`, `z_vdir_96`, `z_inter_mom_volratio`, `z_inter_mom30_volratio`, `z_inter_clpos_trend`, `z_inter_body_vsurp`, `z_inter_rev_regime`, `cal_tod_sin`, `cal_tod_cos`, `cal_dow_sin`, `cal_dow_cos`
+`z_mom_15m`, `z_acc_15m`, `z_mom_30m`, `z_acc_30m`, `z_mom_1h`, `z_acc_1h`, `z_mom_4h`, `z_acc_4h`, `z_mom_12h`, `z_acc_12h`, `z_mom_24h`, `z_acc_24h`, `z_mom_7d`, `z_acc_7d`, `z_ret_lag1`, `z_ret_lag2`, `z_rsi_dev_14`, `z_rsi_dev_56`, `z_rsi_dev_96`, `z_ema_dev_16`, `z_ema_dev_96`, `z_ema_dev_672`, `z_vnmom_1h`, `z_vnmom_4h`, `z_vnmom_24h`, `z_gk_16`, `z_park_16`, `z_gk_96`, `z_park_96`, `z_gk_672`, `z_park_672`, `z_rv_16`, `z_rv_96`, `z_rv_672`, `z_hl_ratio`, `z_hl_ratio_ewm16`, `z_volratio_gk_16_672`, `z_volratio_gk_96_672`, `z_volratio_rv_4_96`, `z_volratio_rv_16_672`, `z_body`, `z_body_ewm4`, `z_body_ewm16`, `z_upper`, `z_upper_ewm4`, `z_upper_ewm16`, `z_lower`, `z_lower_ewm4`, `z_lower_ewm16`, `z_clpos`, `z_clpos_ewm4`, `z_clpos_ewm16`, `z_shadow_imb_ewm16`, `z_dlogv_1`, `z_dlogv_4`, `z_dlogv_96`, `z_vsurp_96`, `z_vsurp_672`, `z_corr_cv_16`, `z_corr_rv_16`, `z_corr_cv_96`, `z_corr_rv_96`, `z_corr_absr_v_96`, `z_amihud_16`, `z_amihud_96`, `z_amihud_672`, `z_vdir_16`, `z_vdir_96`, `z_inter_mom_volratio`, `z_inter_mom30_volratio`, `z_inter_clpos_trend`, `z_inter_body_vsurp`, `z_inter_rev_regime`, `z_inter_clpos_volratio`, `z_inter_body_volratio`, `z_inter_mom_vsurp`, `z_inter_clpos_vsurp`, `cal_tod_sin`, `cal_tod_cos`, `cal_dow_sin`, `cal_dow_cos`

@@ -14,12 +14,12 @@ Module 4 + 5：集成融合、后处理与交付物 (Ensemble, post-processing, 
    自身的预测：用 test 全部 2,881 个预测的统计量，等于让 t 时刻的输出依赖 t 之后的特征。
 2. **融合权重（Phase 1 改造）**：SLSQP 最大化风险调整目标
 
-       J(w) = mean(ρ_fold) − 0.5 · std(ρ_fold) − 0.05 · Σ (w − w_prior)²
+       J(w) = mean(ρ_fold) − 0.75 · std(ρ_fold) − 0.05 · Σ (w − w_prior)²
 
    ρ_fold 是各验证块各自的 Pearson（不再用跨折拼接的 ρ，后者会被高波动折主导）。
    约束：非负、和为 1，且**每个模型家族的权重之和**落在 ``FAMILY_BOUNDS`` 内
-   （cat 0.30–0.55、lgb 0.25–0.45、ridge 0.05–0.20、nn 0.05–0.15、
-   regime_ridge 0.05–0.15），保证异构模型都进入融合。
+   （cat 0.20–0.45、lgb 0.20–0.40、ridge 0.10–0.30、regime_ridge 0.10–0.30、
+   nn 0.00–0.12）。
    w_prior = 各家族区间中点按和为 1 归一化，家族内等分。
    同时做 **walk-forward** 检验：第 k 折的选择只用第 0..k−1 折。
 3. **σ 缩放**：模型预测的是 Target/σ。最终输出 = 融合 z × σ_eff^p，其中
@@ -53,11 +53,12 @@ assert max(P_GRID) < 2, "Phase 1 红线：禁止 σ 幂次 p ≥ 2"
 CAP_GRID = [None, 3.0, 2.0]
 
 # Phase 1：多家族权重约束与先验
-# regime_ridge（低维交互专家）单独成一个家族，保证它至少拿到 5% 权重
+# regime_ridge（低维交互专家）单独成一个家族
 FAMILY = {"cat": "cat", "lgb": "lgb", "ridge": "ridge", "nn": "nn", "regime_ridge": "regime"}
-FAMILY_BOUNDS = {"cat": (0.30, 0.55), "lgb": (0.25, 0.45), "ridge": (0.05, 0.20), "nn": (0.05, 0.15),
-                 "regime": (0.05, 0.15)}
-RISK_LAMBDA = 0.5          # std(ρ_fold) 的惩罚系数
+# v5：放宽线性模型的权重上限，让跨折稳定的 ridge / regime_ridge 在更早折支持时拿到更多权重
+FAMILY_BOUNDS = {"cat": (0.20, 0.45), "lgb": (0.20, 0.40), "ridge": (0.10, 0.30), "nn": (0.00, 0.12),
+                 "regime": (0.10, 0.30)}
+RISK_LAMBDA = 0.75         # std(ρ_fold) 的惩罚系数（v5 由 0.5 提高到 0.75）
 PRIOR_LAMBDA = 0.05        # 偏离先验权重的 L2 惩罚系数
 CLIP_SIGMA = 3.0
 SUB_DIR = ROOT / "submissions" / "gemini"
@@ -154,7 +155,7 @@ def family_setup(names):
 
 
 def objective(rhos, w, prior):
-    """J = mean(ρ_fold) − 0.5·std(ρ_fold) − 0.05·Σ(w − w_prior)²"""
+    """J = mean(ρ_fold) − RISK_LAMBDA·std(ρ_fold) − 0.05·Σ(w − w_prior)²"""
     return rhos.mean() - RISK_LAMBDA * rhos.std() - PRIOR_LAMBDA * float(((w - prior) ** 2).sum())
 
 

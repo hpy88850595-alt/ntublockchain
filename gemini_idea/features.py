@@ -53,7 +53,7 @@ D. 量价背离与流动性（Volume–price & liquidity）
    - ``vdir_<w>``：成交量加权方向 Σ sign(r)·V / Σ V（主动买卖压力代理）
 E. 日历（不做 z-score）：时段与星期的 sin/cos 编码。它们本身有界、平稳、
    由时间戳确定，不依赖任何价格数据，因此是唯一未经 z-score 的特征。
-F. 体制交互因子（``z_inter_*``，共 5 个）：两个**已经因果标准化**的 z 因子相乘，
+F. 体制交互因子（``z_inter_*``，共 9 个）：两个**已经因果标准化**的 z 因子相乘，
    再做一次同样的 30 天因果 z-score（统计量 shift(1)、常数 ±5 截断）：
    - ``inter_mom_volratio``     = z_mom_15m × z_volratio_rv_4_96：短期波动率扩张时，
      15 分钟动量从"反转"转向"顺势"的条件效应（F4 单因子 IC ≈ +0.037）
@@ -61,6 +61,11 @@ F. 体制交互因子（``z_inter_*``，共 5 个）：两个**已经因果标�
    - ``inter_clpos_trend``      = z_clpos × z_ema_dev_96：收盘极值在中期趋势偏离下的方向
    - ``inter_body_vsurp``       = z_body × z_vsurp_96：实体力度与异常放量的共振
    - ``inter_rev_regime``       = z_mom_30m × z_mom_24h：短长周期动量共振 vs 背离
+   - ``inter_clpos_volratio``   = z_clpos × z_volratio_rv_4_96：短期波动率扩张时，
+     收盘位置的均值回归可以减弱 / 反转
+   - ``inter_body_volratio``    = z_body × z_volratio_rv_4_96：同上，K 线实体
+   - ``inter_mom_vsurp``        = z_mom_15m × z_vsurp_96：放量突破动量 vs 缩量噪声
+   - ``inter_clpos_vsurp``      = z_clpos × z_vsurp_96：有量支撑的收盘极值 vs 薄盘口衰竭
 
 第一版的 72 个特征（68 个 z 因子 + 4 个日历编码）全部保留，交互因子只做追加。
 """
@@ -199,7 +204,7 @@ def calendar_features(ts: pd.Series) -> pd.DataFrame:
 
 
 def interaction_features(z: pd.DataFrame) -> pd.DataFrame:
-    """5 个"微观信号 × 市场体制"交互因子。
+    """9 个"微观信号 × 市场体制"交互因子。
 
     输入 z 是已经因果标准化的因子（只用 ≤ t 的数据），乘积仍是因果的；再做一次
     30 天因果 z-score（统计量 shift(1)，常数 ±5 截断）使其局部平稳。
@@ -210,6 +215,10 @@ def interaction_features(z: pd.DataFrame) -> pd.DataFrame:
         "inter_clpos_trend": z["z_clpos"] * z["z_ema_dev_96"],
         "inter_body_vsurp": z["z_body"] * z["z_vsurp_96"],
         "inter_rev_regime": z["z_mom_30m"] * z["z_mom_24h"],
+        "inter_clpos_volratio": z["z_clpos"] * z["z_volratio_rv_4_96"],
+        "inter_body_volratio": z["z_body"] * z["z_volratio_rv_4_96"],
+        "inter_mom_vsurp": z["z_mom_15m"] * z["z_vsurp_96"],
+        "inter_clpos_vsurp": z["z_clpos"] * z["z_vsurp_96"],
     }, index=z.index)
     return causal_zscore(raw)
 
