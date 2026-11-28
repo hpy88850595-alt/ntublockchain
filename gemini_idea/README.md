@@ -14,6 +14,7 @@ python -m gemini_idea.run_features         # Module 1+2：特征 + 防泄露自�
 python -m gemini_idea.train                # Module 3：4 个模型 × (5 折 + 全量)（4 核约 25 分钟）
 python -m gemini_idea.ensemble             # Module 4+5：融合、后处理、交付物（约 10 秒）
 python -m gemini_idea.posthoc              # 可选：事后测试期评分，不参与任何选择
+python gemini_idea/build_notebook.py       # 结果与问题 notebook → notebooks/gemini_idea_results.ipynb
 ```
 
 `SEED = 42` 在 `config.py` 中统一固定（random / numpy / torch / LightGBM / CatBoost / XGBoost）。
