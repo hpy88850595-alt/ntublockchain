@@ -279,7 +279,13 @@ def importance_plot(names):
     return top
 
 
-def main():
+def main(src: str | None = None):
+    """src：读取 preds_*.pkl / models/*.pkl 的目录（默认 outputs/gemini/）。
+    用于从已训练好的不同版本模型组合出提交文件（见 assemble_best.py）。"""
+    global OUT_DIR
+    if src is not None:
+        from pathlib import Path
+        OUT_DIR = Path(src)
     set_global_seed(SEED)
     full, train_df, test_df, cols = load_frames()
     names = [n for n in MODEL_CLASSES if (OUT_DIR / f"preds_{n}.pkl").exists()]
