@@ -1,4 +1,4 @@
-# gemini_idea：15 分钟 BTC 对数收益预测（最终方案 Row P）
+# gemini_idea：15 分钟 BTC 对数收益预测（备选方案 Row P）
 
 ```
 train.csv.zip + test.csv ──► 77 个因果特征（72 第一版 + 5 体制交互）+ 15 项未来篡改测试
@@ -11,7 +11,9 @@ walk-forward（F1–F4，权重只用更早折选择）：均值 **+0.0273**，�
 
 ## 复现（从零开始，只依赖 train.csv.zip / test.csv / sample_submission.csv）
 
-最简单：用 Jupyter 打开并运行仓库根目录的 **`notebook.ipynb`**（4 核约 35 分钟）。
+> 仓库的最终方案是 segment_A（见根目录 README 与 `notebook.ipynb`）。Row P 在同一套 CV 切分上低于 segment_A（`results/final_cv_comparison.md`），保留作对照。
+
+最简单：用 Jupyter 打开并运行 **`notebooks/row_p_pipeline.ipynb`**（4 核约 35 分钟）。
 
 或用命令行：
 
@@ -26,7 +28,7 @@ python -m gemini_idea.ensemble       # Module 4+5：融合、后处理、交付�
 在开发环境中，从空的 `outputs/` 重新运行得到的 `submissions/gemini/submission.csv`
 与提交版本逐字节一致（md5 `63426ac4f4cd50b01c53aa38fe89edac`）。
 
-`python gemini_idea/build_notebook.py [--execute]` 重新生成 notebook.ipynb。
+`python gemini_idea/build_notebook.py [--execute]` 重新生成 notebooks/row_p_pipeline.ipynb。
 
 ## 文件
 
@@ -40,7 +42,8 @@ python -m gemini_idea.ensemble       # Module 4+5：融合、后处理、交付�
 | `models.py` | Module 3：LightGBM / CatBoost / Ridge / regime_ridge / CNN-GRU |
 | `train.py` | Module 3 入口：特征路由、inner holdout 选超参、OOF 与 test 预测 |
 | `ensemble.py` | Module 4+5：walk-forward 融合、σ 缩放、截断、submission / model.pkl / 报告 |
-| `build_notebook.py` | 生成 / 执行 notebook.ipynb |
+| `build_notebook.py` | 生成 / 执行 notebooks/row_p_pipeline.ipynb |
+| `compare_segment_a.py` | segment_A vs Row P 同切分对比与 segment_A 防泄露审计 |
 
 ## 输出
 

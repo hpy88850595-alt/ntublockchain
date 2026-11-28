@@ -21,7 +21,7 @@ code = lambda s: cells.append(nbf.v4.new_code_cell(s.strip()))
 md(r"""
 # gemini-idea：15 分钟 BTC 对数收益预测 —— 端到端复现（最终方案 Row P）
 
-**任务**：预测 $Target_t = \ln(Close_{t+1}/Close_t)$，指标为 Pearson ρ（test 2,881 根，前 15 天公榜、后 15 天私榜）。
+**任务**：预测 $Target_t = \ln(Close_{t+1}/Close_t)$，指标为 Pearson ρ（test 共 2,881 根）。
 
 本 notebook **从零开始**完整运行整条管线，只使用仓库中的 `train.csv.zip`、`test.csv`、`sample_submission.csv`：
 

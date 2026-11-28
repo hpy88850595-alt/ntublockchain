@@ -161,7 +161,7 @@ def run_all(df: pd.DataFrame, test_start: pd.Timestamp, feature_cols: list[str])
     print("[3/3] 未来篡改测试（NaN / 随机噪声 / 截断）...")
     t0 = int(np.searchsorted(df["Timestamp"].values, np.datetime64(test_start)))
     n = len(df)
-    # test 第一行、test 前 1 行（train 最后一行）、test 中段、私榜起点附近、倒数第 50 行
+    # test 第一行、test 前 1 行（train 最后一行）、test 中段、test 后半起点附近、倒数第 50 行
     cuts = sorted({t0 - 1, t0, t0 + 700, t0 + 1440, n - 50})
     res = future_tamper_test(df, cuts)
     print(f"  PASS：{len(res)} 项篡改测试全部逐位一致")
