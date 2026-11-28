@@ -157,6 +157,7 @@ def main():
     ap.add_argument("--seed-offset", type=int, default=0)
     ap.add_argument("--seeds", type=int, default=None)
     ap.add_argument("--tag", default="", help="输出到 outputs/fresh_<tag>/")
+    ap.add_argument("--drop", default="", help="删除的因子，逗号分隔（删因子实验）")
     args = ap.parse_args()
     a, b = map(int, args.folds.split("-"))
     want = DEFAULT_MODELS if args.models is None else args.models.split(",")
@@ -170,6 +171,11 @@ def main():
     cols = [c for c in d.columns if c not in meta]
     assert len(cols) == 156, len(cols)
     sets = feature_sets(cols)
+    drop = [c for c in args.drop.split(",") if c]
+    assert all(c in cols for c in drop), [c for c in drop if c not in cols]
+    sets = {k: [c for c in v if c not in drop] for k, v in sets.items()}
+    if drop:
+        print(f"drop {len(drop)} features: {drop}", flush=True)
     os.makedirs(odir, exist_ok=True)
     for k in range(a, b + 1):
         path = f"{odir}/fold_{k:02d}.parquet"
