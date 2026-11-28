@@ -32,6 +32,9 @@ def main():
     out, L = {}, []
     rows = []
     for name, dname in VARIANTS.items():
+        if len(glob.glob(f"outputs/{dname}/fold_*.parquet")) < 25:
+            print(f"跳过 {name}：{dname} 未完成")
+            continue
         W = load(dname).sort_values(["fold", "Timestamp"]).reset_index(drop=True).merge(S, on="Timestamp", how="left")
         f, y = W.fold.values, W.y.fillna(0).values
         for m in A3:
@@ -79,6 +82,8 @@ def main():
 
     ref = pd.read_csv("sample_submission.csv", parse_dates=["Timestamp"])
     for name, tag in [("D1 删HMM/高阶矩/零量", "drop_D1"), ("D2 D1+删7天收益", "drop_D2")]:
+        if name not in out:
+            continue
         o = out[name]
         t = o["W"].fold.values == 24
         assert t.sum() == len(ref) and (o["W"].Timestamp[t].values == ref.Timestamp.values).all()
