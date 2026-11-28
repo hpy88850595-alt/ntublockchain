@@ -12,13 +12,20 @@ Module 4 + 5：集成融合、后处理与交付物 (Ensemble, post-processing, 
 1. **标准化（Z-Score）**：模型 m 在单元 u 上的预测减去均值、除以标准差。
    均值和标准差来自该单元训练期**最后 30 天（ref 段）**的预测，而不是验证块 / test
    自身的预测：用 test 全部 2,881 个预测的统计量，等于让 t 时刻的输出依赖 t 之后的特征。
-2. **融合权重**：非负、和为 1，用 ``scipy.optimize.minimize``（SLSQP）在 OOF 上
-   最大化拼接 OOF 的 Pearson ρ。同时做 **walk-forward** 检验：第 k 折的权重只用
-   第 0..k−1 折拟合，得到不偏的融合分数。
+2. **融合权重（Phase 1 改造）**：SLSQP 最大化风险调整目标
+
+       J(w) = mean(ρ_fold) − 0.5 · std(ρ_fold) − 0.05 · Σ (w − w_prior)²
+
+   ρ_fold 是各验证块各自的 Pearson（不再用跨折拼接的 ρ，后者会被高波动折主导）。
+   约束：非负、和为 1，且**每个模型家族的权重之和**落在 ``FAMILY_BOUNDS`` 内
+   （cat 0.30–0.55、lgb 0.25–0.45、ridge 0.05–0.20、nn 0.05–0.15；``lgb_recent``
+   归入 lgb 家族，``ridge_recent`` 归入 ridge 家族），保证异构模型都进入融合。
+   w_prior = 各家族区间中点（0.425 / 0.35 / 0.125 / 0.10，和恰为 1），家族内等分。
+   同时做 **walk-forward** 检验：第 k 折的选择只用第 0..k−1 折。
 3. **σ 缩放**：模型预测的是 Target/σ。最终输出 = 融合 z × σ_eff^p，其中
-   σ_eff = min(σ, c × 过去 30 天 σ 中位数)（因果）。高波动时段可预测的绝对收益更大，
-   Pearson 会奖励把预测幅度放在这些时段；截顶 c 防止少数极端时段独占权重。
-   (p, c) 和权重一起在 OOF 网格上选择。
+   σ_eff = min(σ, c × 过去 30 天 σ 中位数)（因果）。**p 只允许 {0, 0.3, 0.5, 0.7, 1.0}**
+   （Phase 1：p ≥ 2 时高波动期的预测被放大十几倍，跨波动率体制拼接后整体 ρ 崩溃）。
+   (p, c) 和权重一起按 J 选择。
 4. **±3σ 截断**：用 ref 段最终输出的均值 ± 3 × 标准差作为截断阈值（同样只用过去）。
 5. **交付**：submission.csv（严格校验）、model.pkl、汇总表、Top-20 特征重要性图。
 """
@@ -41,8 +48,16 @@ from gemini_idea.features import Z_WINDOW
 from gemini_idea.models import SIGMA_COL
 from gemini_idea.train import MODEL_CLASSES, load_frames
 
-P_GRID = [0, 1, 2, 3]
+P_GRID = [0.0, 0.3, 0.5, 0.7, 1.0]
+assert max(P_GRID) < 2, "Phase 1 红线：禁止 σ 幂次 p ≥ 2"
 CAP_GRID = [None, 3.0, 2.0]
+
+# Phase 1：多家族权重约束与先验
+FAMILY = {"cat": "cat", "lgb": "lgb", "lgb_recent": "lgb",
+          "ridge": "ridge", "ridge_recent": "ridge", "nn": "nn"}
+FAMILY_BOUNDS = {"cat": (0.30, 0.55), "lgb": (0.25, 0.45), "ridge": (0.05, 0.20), "nn": (0.05, 0.15)}
+RISK_LAMBDA = 0.5          # std(ρ_fold) 的惩罚系数
+PRIOR_LAMBDA = 0.05        # 偏离先验权重的 L2 惩罚系数
 CLIP_SIGMA = 3.0
 SUB_DIR = ROOT / "submissions" / "gemini"
 STARTER_BASELINE = -0.03145
@@ -111,33 +126,71 @@ def output(d, w, p, cap, ref=False):
 
 
 def pooled_rho(U, keys, w, p, cap):
+    """跨折拼接的 ρ（只作诊断报告，不再作为优化目标）。"""
     y = np.concatenate([U.data[k]["y"] for k in keys])
     f = np.concatenate([output(U.data[k], w, p, cap) for k in keys])
     return pearson(y, f)
 
 
+def fold_rhos(U, keys, fn):
+    return np.array([pearson(U.data[k]["y"], fn(k)) for k in keys])
+
+
+def family_setup(names):
+    """返回 (家族 → 模型下标, 先验权重)。先验 = 家族区间中点（归一化），家族内等分。"""
+    fams = {}
+    for i, n in enumerate(names):
+        fams.setdefault(FAMILY[n], []).append(i)
+    mid = {f: sum(FAMILY_BOUNDS[f]) / 2 for f in fams}
+    tot = sum(mid.values())
+    prior = np.zeros(len(names))
+    for f, idx in fams.items():
+        prior[idx] = mid[f] / tot / len(idx)
+    lo = sum(FAMILY_BOUNDS[f][0] for f in fams)
+    hi = sum(FAMILY_BOUNDS[f][1] for f in fams)
+    assert lo <= 1 <= hi, f"家族权重区间不可行：下限和 {lo:.2f}，上限和 {hi:.2f}"
+    return fams, prior
+
+
+def objective(rhos, w, prior):
+    """J = mean(ρ_fold) − 0.5·std(ρ_fold) − 0.05·Σ(w − w_prior)²"""
+    return rhos.mean() - RISK_LAMBDA * rhos.std() - PRIOR_LAMBDA * float(((w - prior) ** 2).sum())
+
+
 def fit_weights(U, keys, p, cap):
-    m = len(U.names)
-    if m == 1:
+    names = U.names
+    if len(names) == 1:
         return np.ones(1)
-    obj = lambda w: -pooled_rho(U, keys, np.maximum(w, 0), p, cap)
-    res = minimize(obj, np.full(m, 1 / m), method="SLSQP", bounds=[(0, 1)] * m,
-                   constraints=[{"type": "eq", "fun": lambda w: w.sum() - 1}],
-                   options=dict(maxiter=200, ftol=1e-10))
+    fams, prior = family_setup(names)
+    def neg_j(w):
+        w = np.maximum(w, 0)
+        return -objective(fold_rhos(U, keys, lambda k: output(U.data[k], w, p, cap)), w, prior)
+    cons = [{"type": "eq", "fun": lambda w: w.sum() - 1}]
+    for f, idx in fams.items():
+        lo, hi = FAMILY_BOUNDS[f]
+        cons.append({"type": "ineq", "fun": lambda w, idx=idx, lo=lo: w[idx].sum() - lo})
+        cons.append({"type": "ineq", "fun": lambda w, idx=idx, hi=hi: hi - w[idx].sum()})
+    bounds = [(0.0, FAMILY_BOUNDS[FAMILY[n]][1]) for n in names]
+    res = minimize(neg_j, prior.copy(), method="SLSQP", bounds=bounds, constraints=cons,
+                   options=dict(maxiter=300, ftol=1e-10))
     w = np.maximum(res.x, 0)
-    return w / w.sum()
+    w = w / w.sum()
+    # SLSQP 偶尔停在约束边界外一点点：不可行则退回先验（先验必然可行）
+    ok = all(FAMILY_BOUNDS[f][0] - 1e-6 <= w[idx].sum() <= FAMILY_BOUNDS[f][1] + 1e-6 for f, idx in fams.items())
+    return w if ok else prior
 
 
 def select(U, keys):
-    """在给定的折上联合选择 (p, cap, 权重)。"""
+    """在给定的折上按 J 联合选择 (p, cap, 权重)。"""
+    _, prior = family_setup(U.names)
     best = None
     for p, cap in itertools.product(P_GRID, CAP_GRID):
         if p == 0 and cap is not None:
             continue
         w = fit_weights(U, keys, p, cap)
-        r = pooled_rho(U, keys, w, p, cap)
-        if best is None or r > best["rho"]:
-            best = dict(p=p, cap=cap, w=w, rho=r)
+        j = objective(fold_rhos(U, keys, lambda k: output(U.data[k], w, p, cap)), w, prior)
+        if best is None or j > best["J"]:
+            best = dict(p=p, cap=cap, w=w, J=j, pooled=pooled_rho(U, keys, w, p, cap))
     return best
 
 
@@ -165,8 +218,9 @@ CLIP_MODES = ["final", "z"]
 
 
 def select_clip(U, keys, w, p, cap):
-    y = np.concatenate([U.data[k]["y"] for k in keys])
-    sc = {m: pearson(y, np.concatenate([clip_output(U.data[k], w, p, cap, m)[0] for k in keys]))
+    """截断模式同样按 J 选择（权重固定，先验惩罚项相同，只比较 mean − 0.5·std）。"""
+    _, prior = family_setup(U.names)
+    sc = {m: objective(fold_rhos(U, keys, lambda k: clip_output(U.data[k], w, p, cap, m)[0]), w, prior)
           for m in CLIP_MODES}
     return max(sc, key=sc.get), sc
 
@@ -240,10 +294,13 @@ def main():
         e = np.eye(len(names))[i]
         rows.append(evaluate_oof(y, oof_vector(U, n, lambda k: output(U.data[k], e, 1, None)), folds,
                                  f"单模 {nm}（标准化 ×σ）"))
-    # --- 等权融合 ---
+    # --- 等权 / 先验权重融合 ---
     eq = np.full(len(names), 1 / len(names))
     rows.append(evaluate_oof(y, oof_vector(U, n, lambda k: output(U.data[k], eq, 1, None)), folds,
                              "等权融合（×σ）"))
+    _, prior = family_setup(names)
+    rows.append(evaluate_oof(y, oof_vector(U, n, lambda k: output(U.data[k], prior, 1, None)), folds,
+                             "先验权重融合（×σ）"))
     # --- 全 OOF 上选择 (p, cap, w) ---
     best = select(U, keys)
     w, p, cap = best["w"], best["p"], best["cap"]
@@ -265,6 +322,7 @@ def main():
         cm, _ = select_clip(U, keys[:k], b["w"], b["p"], b["cap"])
         wf[folds[k][1]] = clip_output(U.data[k], b["w"], b["p"], b["cap"], cm)[0]
         wf_sel[k] = dict(p=b["p"], cap=b["cap"], clip=cm, w=dict(zip(names, np.round(b["w"], 3).tolist())))
+    wf_pooled = pearson(y[np.concatenate([va for _, va in folds[1:]])], wf[np.concatenate([va for _, va in folds[1:]])])
     wf_folds = folds[1:]
     wf_res = evaluate_oof(y, wf, wf_folds, "walk-forward 最终（权重只用更早折）", fold_offset=1)
 
@@ -307,11 +365,14 @@ def main():
         "## 2. 各单模（Module 3，原始输出）", "", m3, "",
         "## 3. 融合与后处理（Module 4）", "", md_main, "",
         f"- 选中的融合权重：{json.dumps(dict(zip(names, np.round(w, 4).tolist())))}",
-        f"- σ 幂次 p = {p}，σ 截顶 c = {cap}；截断模式 `{clip_mode}`（OOF ρ：{json.dumps({k: round(v, 4) for k, v in clip_scores.items()})}），"
+        f"- 先验权重：{json.dumps(dict(zip(names, np.round(prior, 4).tolist())))}；家族区间：{json.dumps(FAMILY_BOUNDS)}",
+        f"- 目标 J = mean(ρ_fold) − {RISK_LAMBDA}·std(ρ_fold) − {PRIOR_LAMBDA}·Σ(w − w_prior)²；选中 J = {best['J']:+.4f}，"
+        f"跨折拼接 ρ = {best['pooled']:+.4f}",
+        f"- σ 幂次 p = {p}（搜索 {P_GRID}），σ 截顶 c = {cap}；截断模式 `{clip_mode}`（J：{json.dumps({k: round(v, 4) for k, v in clip_scores.items()})}），"
         f"OOF 截断比例 {np.mean(clip_rate):.2%}，test {test_clip:.2%}", "",
         "## 4. Walk-forward 不偏检验", "",
         "上表的权重与 (p, c) 是在同一份 OOF 上选出的，略有乐观偏差。下表中第 k 折的选择只用第 0…k−1 折：", "",
-        md_wf, "", "```json", json.dumps(wf_sel, ensure_ascii=False, indent=1, default=str), "```", "",
+        md_wf, "", f"walk-forward 跨折拼接 OOF ρ（F1–F4）：{wf_pooled:+.4f}", "", "```json", json.dumps(wf_sel, ensure_ascii=False, indent=1, default=str), "```", "",
         "## 5. Top-20 特征重要性", "", "![Top-20](feature_importance_top20.png)", "",
     ]
     if top is not None:
@@ -321,7 +382,8 @@ def main():
               f"std = {sub.Prediction.std():.3e}",
               f"- `submissions/gemini/model.pkl`（{size_mb:.1f} MB）：全部模型、标准化参数、融合权重、σ 幂次与截断阈值", ""]
     (REPORT_DIR / "summary.md").write_text("\n".join(lines), encoding="utf-8")
-    joblib.dump(dict(rows=rows, wf=wf_res, best=best), OUT_DIR / "ensemble_result.pkl")
+    joblib.dump(dict(rows=rows, wf=wf_res, wf_pooled=wf_pooled, wf_sel=wf_sel, best=best, names=names,
+                     prior=prior, clip_mode=clip_mode), OUT_DIR / "ensemble_result.pkl")
     print("报告 →", REPORT_DIR / "summary.md")
 
 

@@ -15,6 +15,14 @@ Module 3 入口：5 折 OOF + 全量重训 → 各模型 OOF / Test 预测
 另外记录每折训练期最后 30 天（ref 段）的预测：Module 4 用它来估计预测值的
 均值 / 标准差，做标准化和 ±3σ 截断。ref 段在验证块之前，只用过去的信息。
 
+Phase 2 改动
+------------
+- LGB / CatBoost / Ridge 使用指数时间衰减样本权重 w = exp(−ln2·Δd/half_life)，
+  Δd 为样本距本次训练集截止时间的天数；half_life ∈ {270, 365} 天与轮数 / α
+  一起在 inner holdout 上选择（见 models.time_decay_weights）。
+- 新增近 1 年滑动窗口专精模型 ``lgb_recent`` / ``ridge_recent``：每次训练只用
+  训练集最后 35,040 根（≈365 天），作为独立模型进入 Module 4 融合。
+
 输出: outputs/gemini/preds_<model>.pkl、outputs/gemini/models/<model>.pkl、
       results/gemini/model_scores.md
 """
@@ -31,12 +39,14 @@ import numpy as np
 import pandas as pd
 
 from gemini_idea.cv import PurgedEmbargoTimeSeriesSplit, evaluate_oof, results_to_markdown
-from gemini_idea.models import SIGMA_COL, CatModel, LGBModel, NNModel, RidgeModel
+from gemini_idea.models import (SIGMA_COL, CatModel, LGBModel, LGBRecentModel, NNModel, RidgeModel,
+                                RidgeRecentModel)
 
 TRAIN_START = "2017-01-01"
 INNER_HOLDOUT = 90 * BARS_PER_DAY
 REF_BARS = 30 * BARS_PER_DAY
-MODEL_CLASSES = {"lgb": LGBModel, "cat": CatModel, "ridge": RidgeModel, "nn": NNModel}
+MODEL_CLASSES = {"lgb": LGBModel, "cat": CatModel, "ridge": RidgeModel, "nn": NNModel,
+                 "lgb_recent": LGBRecentModel, "ridge_recent": RidgeRecentModel}
 
 
 def load_frames():
@@ -117,7 +127,7 @@ def score_table(names, train_df, splitter):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--models", default="lgb,cat,ridge,nn")
+    ap.add_argument("--models", default=",".join(MODEL_CLASSES))
     args = ap.parse_args()
     set_global_seed(SEED)
     full, train_df, test_df, cols = load_frames()
@@ -135,7 +145,7 @@ def main():
     sel = {n: joblib.load(OUT_DIR / f"preds_{n}.pkl")["selection"] for n in done}
     (REPORT_DIR / "model_scores.md").write_text(
         "# Module 3 · 各单模 OOF Pearson（5 折，2017 起训练）\n\n" + md + "\n\n"
-        "## 各折 inner holdout 选出的超参（轮数 / α / epoch）\n\n```json\n"
+        "## 各折 inner holdout 选出的超参（(half_life, 轮数) / (half_life, α) / epoch）\n\n```json\n"
         + json.dumps(sel, ensure_ascii=False, indent=1, default=float) + "\n```\n", encoding="utf-8")
 
 

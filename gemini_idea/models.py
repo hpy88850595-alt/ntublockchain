@@ -48,17 +48,44 @@ def _x(frame: pd.DataFrame, cols: list[str]) -> np.ndarray:
     return frame[cols].to_numpy(dtype="float32")
 
 
-def _best_k(scores: dict[int, float]) -> int:
-    return max(scores, key=lambda k: (scores[k], -k))
+def _best_k(scores: dict) -> object:
+    """holdout ρ 最高的选择；并列时取先出现者（网格按"更简单优先"排列）。"""
+    return max(scores, key=lambda k: scores[k])
+
+
+# ---------------------------------------------------------------------------
+# Phase 2：指数时间衰减样本权重
+# ---------------------------------------------------------------------------
+def time_decay_weights(frame: pd.DataFrame, half_life_days: float | None) -> np.ndarray | None:
+    """w = exp(−ln2 · Δd / half_life)，Δd = 样本距本次训练集**截止时间**的天数。
+
+    截止时间取训练集自身的最后一个时间戳（inner fit、refit、final 各自不同），
+    因此权重只依赖训练集内部的信息，不涉及验证块或 test。
+    """
+    if half_life_days is None:
+        return None
+    ts = frame["Timestamp"]
+    dd = (ts.iloc[-1] - ts).dt.total_seconds().to_numpy() / 86400.0
+    return np.exp(-np.log(2.0) * dd / half_life_days)
+
+
+class _WindowMixin:
+    """window=None：使用全部训练数据；window=N：只用训练集最后 N 行（近期专精模型）。"""
+    window: int | None = None
+    half_lives: tuple = (None,)
+
+    def _win(self, frame):
+        return frame if self.window is None else frame.iloc[-self.window:]
 
 
 # ---------------------------------------------------------------------------
 # A1. LightGBM
 # ---------------------------------------------------------------------------
-class LGBModel:
+class LGBModel(_WindowMixin):
     name = "lgb"
     max_rounds = 2000
     step = 50
+    half_lives = (270, 365)          # Phase 2：在 inner holdout 上与轮数联合选择
     params = dict(
         objective="huber", alpha=1.0,               # Huber δ = 1（目标已归一化，单位为 σ）
         learning_rate=0.02, max_depth=4, num_leaves=15,
@@ -69,27 +96,34 @@ class LGBModel:
 
     def __init__(self, cols):
         self.cols = cols
-        self.best_rounds = None
+        self.best = None            # (half_life, rounds)
         self.model = None
 
-    def _train(self, frame, rounds):
+    @property
+    def best_rounds(self):
+        return self.best[1]
+
+    def _train(self, frame, rounds, hl):
         import lightgbm as lgb
-        ds = lgb.Dataset(_x(frame, self.cols), norm_target(frame), free_raw_data=True)
+        set_global_seed(SEED)
+        frame = self._win(frame)
+        ds = lgb.Dataset(_x(frame, self.cols), norm_target(frame),
+                         weight=time_decay_weights(frame, hl), free_raw_data=True)
         return lgb.train(self.params, ds, num_boost_round=rounds)
 
     def fit(self, tr, ho):
-        set_global_seed(SEED)
-        m = self._train(tr, self.max_rounds)
         y_ho, x_ho = norm_target(ho), _x(ho, self.cols)
-        scores = {k: pearson(y_ho, m.predict(x_ho, num_iteration=k))
-                  for k in range(self.step * 2, self.max_rounds + 1, self.step)}
-        self.best_rounds = _best_k(scores)
-        self.model = m
+        scores, models = {}, {}
+        for hl in self.half_lives:
+            m = models[hl] = self._train(tr, self.max_rounds, hl)
+            for k in range(self.step * 2, self.max_rounds + 1, self.step):
+                scores[(hl, k)] = pearson(y_ho, m.predict(x_ho, num_iteration=k))
+        self.best = _best_k(scores)
+        self.model = models[self.best[0]]
         return scores
 
     def refit(self, full):
-        set_global_seed(SEED)
-        self.model = self._train(full, self.best_rounds)
+        self.model = self._train(full, self.best_rounds, self.best[0])
 
     def predict(self, frame):
         return self.model.predict(_x(frame, self.cols), num_iteration=self.best_rounds)
@@ -98,16 +132,28 @@ class LGBModel:
         return pd.Series(self.model.feature_importance("gain"), index=self.cols)
 
     def state(self):
-        return dict(model_str=self.model.model_to_string(), best_rounds=self.best_rounds)
+        return dict(model_str=self.model.model_to_string(), half_life=self.best[0],
+                    best_rounds=self.best_rounds, window=self.window)
+
+
+class LGBRecentModel(LGBModel):
+    """Phase 2：近 1 年滑动窗口专精模型。只用训练集最后 35,040 根（≈365 天），
+    数据量小，所以树更浅、叶子样本数更小；窗口本身已是"近期"，不再叠加时间衰减。"""
+    name = "lgb_recent"
+    window = 365 * 96
+    max_rounds = 1000
+    half_lives = (None,)
+    params = dict(LGBModel.params, max_depth=3, num_leaves=7, min_child_samples=500)
 
 
 # ---------------------------------------------------------------------------
 # A2. CatBoost
 # ---------------------------------------------------------------------------
-class CatModel:
+class CatModel(_WindowMixin):
     name = "cat"
     max_rounds = 2000
     step = 50
+    half_lives = (270, 365)
     params = dict(
         loss_function="Huber:delta=1.0", learning_rate=0.03, depth=4,
         grow_policy="Depthwise", min_data_in_leaf=2000, rsm=0.6,
@@ -118,31 +164,36 @@ class CatModel:
 
     def __init__(self, cols):
         self.cols = cols
-        self.best_rounds = None
+        self.best = None
         self.model = None
 
-    def _train(self, frame, rounds):
+    @property
+    def best_rounds(self):
+        return self.best[1]
+
+    def _train(self, frame, rounds, hl):
         from catboost import CatBoostRegressor
+        set_global_seed(SEED)
+        frame = self._win(frame)
         m = CatBoostRegressor(iterations=rounds, **self.params)
-        m.fit(_x(frame, self.cols), norm_target(frame))
+        m.fit(_x(frame, self.cols), norm_target(frame), sample_weight=time_decay_weights(frame, hl))
         return m
 
     def fit(self, tr, ho):
-        set_global_seed(SEED)
-        m = self._train(tr, self.max_rounds)
-        y_ho = norm_target(ho)
-        scores = {}
-        for i, p in enumerate(m.staged_predict(_x(ho, self.cols), eval_period=self.step), 1):
-            k = i * self.step
-            if k >= self.step * 2:
-                scores[k] = pearson(y_ho, p)
-        self.best_rounds = _best_k(scores)
-        self.model = m
+        y_ho, x_ho = norm_target(ho), _x(ho, self.cols)
+        scores, models = {}, {}
+        for hl in self.half_lives:
+            m = models[hl] = self._train(tr, self.max_rounds, hl)
+            for i, p in enumerate(m.staged_predict(x_ho, eval_period=self.step), 1):
+                k = i * self.step
+                if k >= self.step * 2:
+                    scores[(hl, k)] = pearson(y_ho, p)
+        self.best = _best_k(scores)
+        self.model = models[self.best[0]]
         return scores
 
     def refit(self, full):
-        set_global_seed(SEED)
-        self.model = self._train(full, self.best_rounds)
+        self.model = self._train(full, self.best_rounds, self.best[0])
 
     def predict(self, frame):
         x = _x(frame, self.cols)
@@ -154,19 +205,20 @@ class CatModel:
         return pd.Series(self.model.get_feature_importance(), index=self.cols)
 
     def state(self):
-        return dict(model=self.model, best_rounds=self.best_rounds)
+        return dict(model=self.model, half_life=self.best[0], best_rounds=self.best_rounds)
 
 
 # ---------------------------------------------------------------------------
 # B. Ridge
 # ---------------------------------------------------------------------------
-class RidgeModel:
+class RidgeModel(_WindowMixin):
     name = "ridge"
     alphas = [1e1, 1e2, 1e3, 1e4, 1e5]
+    half_lives = (270, 365)
 
     def __init__(self, cols):
         self.cols = cols
-        self.alpha = None
+        self.best = None            # (half_life, alpha)
 
     def _prep_fit(self, frame):
         from sklearn.preprocessing import StandardScaler
@@ -179,29 +231,39 @@ class RidgeModel:
         x = np.nan_to_num(_x(frame, self.cols).astype("float64"), nan=0.0)
         return self.scaler.transform(np.clip(x, self.lo, self.hi))
 
-    def _train(self, frame, alpha):
+    def _train(self, frame, alpha, hl):
         from sklearn.linear_model import Ridge
+        frame = self._win(frame)
         x = self._prep_fit(frame)
-        return Ridge(alpha=alpha).fit(x, norm_target(frame))
+        return Ridge(alpha=alpha).fit(x, norm_target(frame), sample_weight=time_decay_weights(frame, hl))
 
     def fit(self, tr, ho):
         scores = {}
         y_ho = norm_target(ho)
-        for a in self.alphas:
-            m = self._train(tr, a)
-            scores[a] = pearson(y_ho, m.predict(self._prep(ho)))
-        self.alpha = max(scores, key=lambda a: (scores[a], a))
-        self.model = self._train(tr, self.alpha)
+        for hl in self.half_lives:
+            for a in self.alphas:
+                m = self._train(tr, a, hl)
+                scores[(hl, a)] = pearson(y_ho, m.predict(self._prep(ho)))
+        self.best = _best_k(scores)
+        self.model = self._train(tr, self.best[1], self.best[0])
         return scores
 
     def refit(self, full):
-        self.model = self._train(full, self.alpha)
+        self.model = self._train(full, self.best[1], self.best[0])
 
     def predict(self, frame):
         return self.model.predict(self._prep(frame))
 
     def state(self):
-        return dict(model=self.model, scaler=self.scaler, lo=self.lo, hi=self.hi, alpha=self.alpha)
+        return dict(model=self.model, scaler=self.scaler, lo=self.lo, hi=self.hi,
+                    half_life=self.best[0], alpha=self.best[1], window=self.window)
+
+
+class RidgeRecentModel(RidgeModel):
+    """Phase 2：近 1 年滑动窗口 Ridge（最后 35,040 根，不叠加时间衰减）。"""
+    name = "ridge_recent"
+    window = 365 * 96
+    half_lives = (None,)
 
 
 # ---------------------------------------------------------------------------
