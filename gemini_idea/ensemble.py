@@ -34,9 +34,11 @@ from __future__ import annotations
 from gemini_idea.config import (OUT_DIR, REPORT_DIR, ROOT, SAMPLE_SUB, SEED, TEST_ROWS,  # noqa: I001
                                 set_global_seed)
 
+import argparse
 import itertools
 import json
 import shutil
+from pathlib import Path
 
 import joblib
 import numpy as np
@@ -46,7 +48,7 @@ from scipy.optimize import minimize
 from gemini_idea.cv import PurgedEmbargoTimeSeriesSplit, evaluate_oof, pearson, results_to_markdown
 from gemini_idea.features import Z_WINDOW
 from gemini_idea.models import SIGMA_COL
-from gemini_idea.train import MODEL_CLASSES, load_frames
+from gemini_idea.train import MODEL_CLASSES, RUNS_DIR, load_frames, score_table
 
 P_GRID = [0.0, 0.3, 0.5, 0.7, 1.0]
 assert max(P_GRID) < 2, "Phase 1 红线：禁止 σ 幂次 p ≥ 2"
@@ -54,10 +56,39 @@ CAP_GRID = [None, 3.0, 2.0]
 
 # Phase 1：多家族权重约束与先验
 # regime_ridge（低维交互专家）单独成一个家族
-FAMILY = {"cat": "cat", "lgb": "lgb", "ridge": "ridge", "nn": "nn", "regime_ridge": "regime"}
+FAMILY = {"cat": "cat", "lgb": "lgb", "ridge": "ridge", "nn": "nn", "regime_ridge": "regime", "xgb": "xgb"}
 # v5：放宽线性模型的权重上限，让跨折稳定的 ridge / regime_ridge 在更早折支持时拿到更多权重
 FAMILY_BOUNDS = {"cat": (0.20, 0.45), "lgb": (0.20, 0.40), "ridge": (0.10, 0.30), "nn": (0.00, 0.12),
                  "regime": (0.10, 0.30)}
+# 加入 XGBoost 后：xgb 0.10–0.30，cat / lgb 相应下调
+FAMILY_BOUNDS_XGB = {**FAMILY_BOUNDS, "cat": (0.15, 0.40), "lgb": (0.15, 0.35), "xgb": (0.10, 0.30)}
+
+
+def family_bounds(names) -> dict:
+    return FAMILY_BOUNDS_XGB if "xgb" in names else FAMILY_BOUNDS
+
+
+# 消融各行 / 最终提交的模型来源（outputs/gemini/<目录>/preds_<model>.pkl）
+ROW_SOURCES = {
+    # P：当前 CV 最优（walk-forward 均值−标准差 +0.0178），单种子、不用 CV-Bagging：
+    #    第一版 LGB / Cat / NN（v1/）+ v4 Ridge 与 12 特征 regime_ridge（best/，与 v4 逐位一致）
+    "P": {"lgb": "v1", "cat": "v1", "nn": "v1", "ridge": "best", "regime_ridge": "best"},
+    "A": {n: "runs/base" for n in ["lgb", "cat", "ridge", "nn", "regime_ridge"]},
+    "B": {n: "runs/base" for n in ["lgb", "cat", "ridge", "nn", "regime_ridge", "xgb"]},
+    "C": {"lgb": "runs/newfeat", "cat": "runs/newfeat", "xgb": "runs/newfeat", "ridge": "runs/base",
+          "nn": "runs/base", "regime_ridge": "runs/base"},
+}
+
+
+def stage(sources: dict[str, str], dst: Path) -> Path:
+    """把各模型（可来自不同 run）的预测与模型文件复制到 dst，供 Units / main 读取。"""
+    (dst / "models").mkdir(parents=True, exist_ok=True)
+    for n, run in sources.items():
+        src = RUNS_DIR.parent / run
+        shutil.copy(src / f"preds_{n}.pkl", dst / f"preds_{n}.pkl")
+        if (src / "models" / f"{n}.pkl").exists():
+            shutil.copy(src / "models" / f"{n}.pkl", dst / "models" / f"{n}.pkl")
+    return dst
 RISK_LAMBDA = 0.75         # std(ρ_fold) 的惩罚系数（v5 由 0.5 提高到 0.75）
 PRIOR_LAMBDA = 0.05        # 偏离先验权重的 L2 惩罚系数
 CLIP_SIGMA = 3.0
@@ -82,8 +113,11 @@ def sigma_eff(sig, med, cap):
 class Units:
     """把各模型的预测整理成 {单元: (z 矩阵, ref z 矩阵, σ, σ_med, ref σ, ref σ_med, y)}。"""
 
-    def __init__(self, names, train_df, test_df, sig_tab):
+    def __init__(self, names, train_df, test_df, sig_tab, bag: bool = False):
+        """bag=True：使用 CV-Bagging 的 oof_bag / test_bag / ref_bag（见 train.py）。"""
         self.names = names
+        self.bag = bag
+        sfx = "_bag" if bag else ""
         preds = {n: joblib.load(OUT_DIR / f"preds_{n}.pkl") for n in names}
         self.folds = preds[names[0]]["folds"]
         ts_tr = train_df["Timestamp"].values
@@ -94,15 +128,15 @@ class Units:
         for u in keys:
             if u == "final":
                 idx_ts = test_df["Timestamp"].values
-                raw = np.column_stack([preds[n]["test"] for n in names])
+                raw = np.column_stack([preds[n]["test" + sfx] for n in names])
                 yy = np.full(len(idx_ts), np.nan)
             else:
                 va = self.folds[u][1]
                 idx_ts = ts_tr[va]
-                raw = np.column_stack([preds[n]["oof"][va] for n in names])
+                raw = np.column_stack([preds[n]["oof" + sfx][va] for n in names])
                 yy = y[va]
-            ref_idx = preds[names[0]]["ref"][u][0]
-            ref_raw = np.column_stack([preds[n]["ref"][u][1] for n in names])
+            ref_idx = preds[names[0]]["ref" + sfx][u][0]
+            ref_raw = np.column_stack([preds[n]["ref" + sfx][u][1] for n in names])
             mu, sd = ref_raw.mean(0), ref_raw.std(0)
             self.stats[u] = dict(mu=mu, sd=sd)
             st = sig_tab.loc[idx_ts]
@@ -143,13 +177,14 @@ def family_setup(names):
     fams = {}
     for i, n in enumerate(names):
         fams.setdefault(FAMILY[n], []).append(i)
-    mid = {f: sum(FAMILY_BOUNDS[f]) / 2 for f in fams}
+    B = family_bounds(names)
+    mid = {f: sum(B[f]) / 2 for f in fams}
     tot = sum(mid.values())
     prior = np.zeros(len(names))
     for f, idx in fams.items():
         prior[idx] = mid[f] / tot / len(idx)
-    lo = sum(FAMILY_BOUNDS[f][0] for f in fams)
-    hi = sum(FAMILY_BOUNDS[f][1] for f in fams)
+    lo = sum(B[f][0] for f in fams)
+    hi = sum(B[f][1] for f in fams)
     assert lo <= 1 <= hi, f"家族权重区间不可行：下限和 {lo:.2f}，上限和 {hi:.2f}"
     return fams, prior
 
@@ -169,16 +204,17 @@ def fit_weights(U, keys, p, cap):
         return -objective(fold_rhos(U, keys, lambda k: output(U.data[k], w, p, cap)), w, prior)
     cons = [{"type": "eq", "fun": lambda w: w.sum() - 1}]
     for f, idx in fams.items():
-        lo, hi = FAMILY_BOUNDS[f]
+        lo, hi = family_bounds(names)[f]
         cons.append({"type": "ineq", "fun": lambda w, idx=idx, lo=lo: w[idx].sum() - lo})
         cons.append({"type": "ineq", "fun": lambda w, idx=idx, hi=hi: hi - w[idx].sum()})
-    bounds = [(0.0, FAMILY_BOUNDS[FAMILY[n]][1]) for n in names]
+    B = family_bounds(names)
+    bounds = [(0.0, B[FAMILY[n]][1]) for n in names]
     res = minimize(neg_j, prior.copy(), method="SLSQP", bounds=bounds, constraints=cons,
                    options=dict(maxiter=300, ftol=1e-10))
     w = np.maximum(res.x, 0)
     w = w / w.sum()
     # SLSQP 偶尔停在约束边界外一点点：不可行则退回先验（先验必然可行）
-    ok = all(FAMILY_BOUNDS[f][0] - 1e-6 <= w[idx].sum() <= FAMILY_BOUNDS[f][1] + 1e-6 for f, idx in fams.items())
+    ok = all(B[f][0] - 1e-6 <= w[idx].sum() <= B[f][1] + 1e-6 for f, idx in fams.items())
     return w if ok else prior
 
 
@@ -279,18 +315,17 @@ def importance_plot(names):
     return top
 
 
-def main(src: str | None = None):
-    """src：读取 preds_*.pkl / models/*.pkl 的目录（默认 outputs/gemini/）。
-    用于从已训练好的不同版本模型组合出提交文件（见 assemble_best.py）。"""
+def main(row: str = "P", bag: bool = False):
+    """row：ROW_SOURCES 中的组合；bag：是否使用 CV-Bagging。结果写入 outputs/gemini/final/。"""
     global OUT_DIR
-    if src is not None:
-        from pathlib import Path
-        OUT_DIR = Path(src)
+    final_dir = RUNS_DIR.parent / "final"
+    shutil.rmtree(final_dir, ignore_errors=True)
+    OUT_DIR = stage(ROW_SOURCES[row], final_dir)
     set_global_seed(SEED)
     full, train_df, test_df, cols = load_frames()
-    names = [n for n in MODEL_CLASSES if (OUT_DIR / f"preds_{n}.pkl").exists()]
-    print("模型:", names)
-    U = Units(names, train_df, test_df, sigma_eff_table(full))
+    names = [n for n in MODEL_CLASSES if n in ROW_SOURCES[row]]
+    print(f"Row {row}（CV-Bagging={bag}），模型:", names)
+    U = Units(names, train_df, test_df, sigma_eff_table(full), bag=bag)
     keys = U.fold_keys()
     y = train_df["Target"].to_numpy()
     n = len(train_df)
@@ -348,6 +383,7 @@ def main(src: str | None = None):
                      for i, nm in enumerate(names)},
         blend_weights=dict(zip(names, w.tolist())), sigma_power=p, sigma_cap=cap,
         clip=(lo, hi), clip_mode=clip_mode, sigma_col=SIGMA_COL,
+        row=row, cv_bagging=bag, row_sources=ROW_SOURCES[row],
     )
     joblib.dump(bundle, OUT_DIR / "model.pkl", compress=3)
     size_mb = (OUT_DIR / "model.pkl").stat().st_size / 2 ** 20
@@ -363,17 +399,20 @@ def main(src: str | None = None):
     print(md_wf)
     single_factor = (REPORT_DIR / "feature_report.md").read_text(encoding="utf-8")
     sf = single_factor.split("## 单因子基线（OOF Pearson）")[1].split("##")[0].strip()
-    m3 = (REPORT_DIR / "model_scores.md").read_text(encoding="utf-8").split("\n\n")[1]
+    splitter = PurgedEmbargoTimeSeriesSplit()
+    m3 = results_to_markdown(score_table(names, train_df, splitter, OUT_DIR)
+                             + (score_table(names, train_df, splitter, OUT_DIR, bag=True) if bag else []))
     lines = [
         "# gemini-idea · 实验汇总（Baseline → 特征工程 → 单模 → 融合）", "",
         "所有分数均为 5 折 purged + embargoed 时序 CV 的样本外 Pearson ρ"
         "（验证期 2025-07-23 → 2026-10-16，每折 90 天）。", "",
         f"## 0. Starter Baseline\n\n课程提供的 Starter Baseline：ρ = {STARTER_BASELINE}（官方给出的测试集分数，非本 CV）。", "",
         "## 1. 特征工程：单因子基线", "", sf, "",
-        "## 2. 各单模（Module 3，原始输出）", "", m3, "",
+        "## 2. 各单模（Module 3，原始输出）", "",
+        f"最终组合：Row {row}，CV-Bagging = {bag}；模型来源 {json.dumps(ROW_SOURCES[row])}。", "", m3, "",
         "## 3. 融合与后处理（Module 4）", "", md_main, "",
         f"- 选中的融合权重：{json.dumps(dict(zip(names, np.round(w, 4).tolist())))}",
-        f"- 先验权重：{json.dumps(dict(zip(names, np.round(prior, 4).tolist())))}；家族区间：{json.dumps(FAMILY_BOUNDS)}",
+        f"- 先验权重：{json.dumps(dict(zip(names, np.round(prior, 4).tolist())))}；家族区间：{json.dumps(family_bounds(names))}",
         f"- 目标 J = mean(ρ_fold) − {RISK_LAMBDA}·std(ρ_fold) − {PRIOR_LAMBDA}·Σ(w − w_prior)²；选中 J = {best['J']:+.4f}，"
         f"跨折拼接 ρ = {best['pooled']:+.4f}",
         f"- σ 幂次 p = {p}（搜索 {P_GRID}），σ 截顶 c = {cap}；截断模式 `{clip_mode}`（J：{json.dumps({k: round(v, 4) for k, v in clip_scores.items()})}），"
@@ -396,4 +435,8 @@ def main(src: str | None = None):
 
 
 if __name__ == "__main__":
-    main()
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--row", default="P", choices=sorted(ROW_SOURCES))
+    ap.add_argument("--no-bag", action="store_true", help="不用 CV-Bagging（只用 final 单模型预测 test）")
+    a = ap.parse_args()
+    main(a.row, bag=not a.no_bag)

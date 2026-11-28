@@ -53,7 +53,7 @@ D. 量价背离与流动性（Volume–price & liquidity）
    - ``vdir_<w>``：成交量加权方向 Σ sign(r)·V / Σ V（主动买卖压力代理）
 E. 日历（不做 z-score）：时段与星期的 sin/cos 编码。它们本身有界、平稳、
    由时间戳确定，不依赖任何价格数据，因此是唯一未经 z-score 的特征。
-F. 体制交互因子（``z_inter_*``，共 9 个）：两个**已经因果标准化**的 z 因子相乘，
+F. 体制交互因子（``z_inter_*``，共 5 个）：两个**已经因果标准化**的 z 因子相乘，
    再做一次同样的 30 天因果 z-score（统计量 shift(1)、常数 ±5 截断）：
    - ``inter_mom_volratio``     = z_mom_15m × z_volratio_rv_4_96：短期波动率扩张时，
      15 分钟动量从"反转"转向"顺势"的条件效应（F4 单因子 IC ≈ +0.037）
@@ -61,13 +61,20 @@ F. 体制交互因子（``z_inter_*``，共 9 个）：两个**已经因果标�
    - ``inter_clpos_trend``      = z_clpos × z_ema_dev_96：收盘极值在中期趋势偏离下的方向
    - ``inter_body_vsurp``       = z_body × z_vsurp_96：实体力度与异常放量的共振
    - ``inter_rev_regime``       = z_mom_30m × z_mom_24h：短长周期动量共振 vs 背离
-   - ``inter_clpos_volratio``   = z_clpos × z_volratio_rv_4_96：短期波动率扩张时，
-     收盘位置的均值回归可以减弱 / 反转
-   - ``inter_body_volratio``    = z_body × z_volratio_rv_4_96：同上，K 线实体
-   - ``inter_mom_vsurp``        = z_mom_15m × z_vsurp_96：放量突破动量 vs 缩量噪声
-   - ``inter_clpos_vsurp``      = z_clpos × z_vsurp_96：有量支撑的收盘极值 vs 薄盘口衰竭
+   （v5 曾追加 4 个波动率 / 成交量门控交互，消融显示无益，已删除）
+G. 微观资金流与成交成本（``MICRO_COLS``，30 天因果 z-score）：
+   - ``vwap_dev_<w>`` = C / VWAP_w − 1，VWAP_w = Σ(C·V)/ΣV：相对近期成交均价的溢价
+   - ``cmf_<w>``      = Chaikin Money Flow = Σ(((C−L)−(H−C))/(H−L+ε)·V) / (ΣV+ε)
+   - ``yz_<w>``       = log Yang–Zhang 波动率（Yang & Zhang, 2000）：
+       σ² = Var(ln O_t/C_{t−1}) + k·Var(ln C_t/O_t) + (1−k)·mean(RS)，
+       RS = ln(H/C)ln(H/O) + ln(L/C)ln(L/O)，k = 0.34 / (1.34 + (n+1)/(n−1))
+   w ∈ {16, 96}。
+H. 多尺度局部 z-score（``MULTISCALE_COLS``）：对原始 clpos / body / mom_15m 另做
+   1 天（96 根）和 7 天（672 根）窗口的因果 z-score（同样 shift(1)、±5 截断），
+   比 30 天窗口更快地适应行情切换。
 
-第一版的 72 个特征（68 个 z 因子 + 4 个日历编码）全部保留，交互因子只做追加。
+列顺序：68 个 z 因子 → 5 个交互 → 4 个日历 → 12 个新因子（G、H）。第一版 72 个特征
+的相对顺序保持不变（LightGBM 的列采样依赖列顺序，这样第一版模型可以逐位复现）。
 """
 from __future__ import annotations
 
@@ -204,7 +211,7 @@ def calendar_features(ts: pd.Series) -> pd.DataFrame:
 
 
 def interaction_features(z: pd.DataFrame) -> pd.DataFrame:
-    """9 个"微观信号 × 市场体制"交互因子。
+    """5 个"微观信号 × 市场体制"交互因子。
 
     输入 z 是已经因果标准化的因子（只用 ≤ t 的数据），乘积仍是因果的；再做一次
     30 天因果 z-score（统计量 shift(1)，常数 ±5 截断）使其局部平稳。
@@ -215,10 +222,6 @@ def interaction_features(z: pd.DataFrame) -> pd.DataFrame:
         "inter_clpos_trend": z["z_clpos"] * z["z_ema_dev_96"],
         "inter_body_vsurp": z["z_body"] * z["z_vsurp_96"],
         "inter_rev_regime": z["z_mom_30m"] * z["z_mom_24h"],
-        "inter_clpos_volratio": z["z_clpos"] * z["z_volratio_rv_4_96"],
-        "inter_body_volratio": z["z_body"] * z["z_volratio_rv_4_96"],
-        "inter_mom_vsurp": z["z_mom_15m"] * z["z_vsurp_96"],
-        "inter_clpos_vsurp": z["z_clpos"] * z["z_vsurp_96"],
     }, index=z.index)
     return causal_zscore(raw)
 
@@ -230,6 +233,38 @@ def aux_columns(df: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame({"aux_sigma_ewm1d": sigma}, index=df.index)
 
 
+MICRO_COLS = [f"z_{k}_{w}" for w in (16, 96) for k in ("vwap_dev", "cmf", "yz")]
+MULTISCALE_COLS = [f"z_ms{w}_{k}" for w in (96, 672) for k in ("clpos", "body", "mom_15m")]
+NEW_COLS = MICRO_COLS + MULTISCALE_COLS
+
+
+def micro_features(df: pd.DataFrame) -> pd.DataFrame:
+    """G. VWAP 偏离、Chaikin 资金流、Yang–Zhang 波动率（原始值，随后做 30 天因果 z-score）。"""
+    o, h, l, c, v = (df[k].astype("float64") for k in ["Open", "High", "Low", "Close", "Volume"])
+    f = {}
+    mfv = ((c - l) - (h - c)) / (h - l + EPS) * v          # money flow volume
+    log_oc_prev = np.log(o / c.shift(1))                    # 隔根跳空 ln(O_t / C_{t−1})
+    log_co = np.log(c / o)
+    rs = np.log(h / c) * np.log(h / o) + np.log(l / c) * np.log(l / o)
+    for w in (16, 96):
+        f[f"vwap_dev_{w}"] = c / (_roll(c * v, w).sum() / _roll(v, w).sum()) - 1
+        f[f"cmf_{w}"] = _roll(mfv, w).sum() / (_roll(v, w).sum() + EPS)
+        k = 0.34 / (1.34 + (w + 1) / (w - 1))
+        var_yz = _roll(log_oc_prev, w).var() + k * _roll(log_co, w).var() + (1 - k) * _roll(rs, w).mean()
+        f[f"yz_{w}"] = np.log(np.sqrt(var_yz.clip(lower=0)) + EPS)
+    return pd.DataFrame(f, index=df.index).replace([np.inf, -np.inf], np.nan)
+
+
+def multiscale_features(raw: pd.DataFrame) -> pd.DataFrame:
+    """H. clpos / body / mom_15m 的 1 天与 7 天因果 z-score。"""
+    out = []
+    for w in (96, 672):
+        z = causal_zscore(raw[["clpos", "body", "mom_15m"]], window=w, min_periods=w // 2)
+        z.columns = [f"z_ms{w}_{c[2:]}" for c in z.columns]
+        out.append(z)
+    return pd.concat(out, axis=1)
+
+
 def build_features(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
     """完整特征管线：OHLCV（已按时间升序拼接）→ 特征表。
 
@@ -239,7 +274,9 @@ def build_features(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
     z = causal_zscore(raw)
     cal = calendar_features(df["Timestamp"])
     inter = interaction_features(z)
-    feats = pd.concat([z, inter, cal], axis=1).astype("float32")
+    new = pd.concat([causal_zscore(micro_features(df)), multiscale_features(raw)], axis=1)
+    assert list(new.columns) == NEW_COLS
+    feats = pd.concat([z, inter, cal, new], axis=1).astype("float32")
     feature_cols = list(feats.columns)
     feats = pd.concat([feats, aux_columns(df).astype("float32")], axis=1)
     return feats, feature_cols

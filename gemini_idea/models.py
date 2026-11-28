@@ -4,7 +4,7 @@ Module 3：异构模型定义 (Heterogeneous models)
 
 所有模型都实现同一接口::
 
-    m = Model(feature_cols)
+    m = Model(feature_cols, seed=42)
     m.fit(train_frame, holdout_frame)   # holdout 只用于选轮数 / α / epoch
     m.refit(full_train_frame)           # （可选）用选好的超参在全部训练数据上重训
     p = m.predict(frame)                # 输出 z 空间预测（预测 Target/σ）
@@ -18,16 +18,26 @@ BTC 的收益方差随时间变化剧烈，直接拟合原始 Target 时，少�
 留出最后 90 天作为 inner holdout（中间同样隔 96 根），在 inner holdout 上按
 Pearson 选轮数 / α / epoch，再用全部训练折重训。验证块从不参与任何选择。
 
+特征路由与标签截断（当前最优底座，见 results/gemini/ablation.md）：
+
+    模型            特征                          标签 clip(Target/σ)
+    lgb / cat / nn  第一版 72 个（base_cols）      ±8
+    xgb             第一版 72 个                   ±8
+    ridge           72 + 5 个体制交互 = 77         ±5
+    regime_ridge    REGIME_COLS 12 个              ±5
+
+（Row C 消融中 lgb / cat / xgb 可额外使用 features.NEW_COLS 的 12 个新因子。）
+
 A. LightGBM / CatBoost：第一版超参（Huber，max_depth 4，大叶子样本数，列采样 0.6）。
-   v4 曾把列采样降到 0.25，CatBoost F2 从 +0.062 跌到 +0.021，已回滚。
-   与第一版的区别：训练标签截断 ±5（第一版 ±8），输入为全部 81 个特征。
+   XGBoost：深度优先强正则，Pseudo-Huber 损失（reg:pseudohubererror，slope = 1σ）。
+   三者都支持 seed 参数，用于多种子平均。
 B. Ridge：折内 1% / 99% 分位 Winsorize + 折内 StandardScaler（只在训练折上拟合），
    高偏差低方差，捕捉线性结构。
-   ``regime_ridge``：低维交互专家，只用 16 个体制交互 / 低共线性因子
+   ``regime_ridge``：低维交互专家，只用 12 个体制交互 / 低共线性因子
    （``REGIME_COLS``），强 L2 正则，让线性模型把交互因子的信号直接传到融合层。
 C. 1D-CNN + GRU（第一版，含最后一步的线性跳连）：输入过去 16 根 K 线的特征序列，
-   以全局 batch 上的**负 Pearson 相关**为损失。只使用第一版的 72 个特征（``BASE_COLS``），
-   与第一版完全一致。
+   以全局 batch 上的**负 Pearson 相关**为损失。只使用第一版的 72 个特征，
+   seed = 42 时与第一版逐位一致。
 """
 from __future__ import annotations
 
@@ -36,26 +46,37 @@ import io
 import numpy as np
 import pandas as pd
 
-from gemini_idea.config import CAT_SEED_PARAMS, LGB_SEED_PARAMS, SEED, set_global_seed
+from gemini_idea.config import CAT_SEED_PARAMS, LGB_SEED_PARAMS, SEED, XGB_SEED_PARAMS, set_global_seed
 from gemini_idea.cv import pearson
+from gemini_idea.features import NEW_COLS
 
 N_THREADS = 4
 SIGMA_COL = "aux_sigma_ewm1d"
-Y_CLIP = 5.0      # GBDT / Ridge：训练标签 clip(Target/σ, −5, 5)
-NN_Y_CLIP = 8.0   # NN 保持第一版的 ±8，确保与第一版完全一致
+Y_CLIP = 5.0          # Ridge / regime_ridge：训练标签 clip(Target/σ, −5, 5)
+GBDT_Y_CLIP = 8.0     # lgb / cat / xgb / nn：第一版的 ±8
+NN_Y_CLIP = GBDT_Y_CLIP
 
-# 低维交互专家使用的 16 个特征
+# 低维交互专家使用的 12 个特征
 REGIME_COLS = [
     "z_inter_mom_volratio", "z_inter_mom30_volratio", "z_inter_clpos_trend", "z_inter_body_vsurp",
     "z_inter_rev_regime", "z_vsurp_96", "z_dlogv_96", "z_amihud_96", "z_corr_cv_16",
     "z_clpos_ewm4", "z_volratio_rv_4_96", "cal_dow_cos",
-    "z_inter_clpos_volratio", "z_inter_body_volratio", "z_inter_mom_vsurp", "z_inter_clpos_vsurp",
 ]
 
 
 def base_cols(cols: list[str]) -> list[str]:
-    """第一版的 72 个特征（去掉体制交互因子），NN 只用这些。"""
-    return [c for c in cols if not c.startswith("z_inter_")]
+    """第一版的 72 个特征（去掉体制交互与新因子），保持原有相对顺序。"""
+    return [c for c in cols if not c.startswith("z_inter_") and c not in NEW_COLS]
+
+
+def ridge_cols(cols: list[str]) -> list[str]:
+    """Ridge：72 个基础特征 + 5 个体制交互 = 77。"""
+    return [c for c in cols if c not in NEW_COLS]
+
+
+def base_plus_new_cols(cols: list[str]) -> list[str]:
+    """Row C：72 个基础特征 + 12 个新因子（VWAP / CMF / YZ / 多尺度 z-score）。"""
+    return base_cols(cols) + [c for c in cols if c in NEW_COLS]
 
 
 def norm_target(frame: pd.DataFrame, clip: float = Y_CLIP) -> np.ndarray:
@@ -90,20 +111,25 @@ class LGBModel:
         n_jobs=N_THREADS, verbose=-1, **LGB_SEED_PARAMS,
     )
 
-    def __init__(self, cols):
+    y_clip = GBDT_Y_CLIP
+
+    def __init__(self, cols, seed: int = SEED):
         self.cols = cols
+        self.seed = seed
+        self.params = {**self.params, **{k: seed for k in LGB_SEED_PARAMS if k != "deterministic"
+                                         and k != "force_row_wise"}}
         self.best_rounds = None
         self.model = None
 
     def _train(self, frame, rounds):
         import lightgbm as lgb
-        ds = lgb.Dataset(_x(frame, self.cols), norm_target(frame), free_raw_data=True)
+        ds = lgb.Dataset(_x(frame, self.cols), norm_target(frame, self.y_clip), free_raw_data=True)
         return lgb.train(self.params, ds, num_boost_round=rounds)
 
     def fit(self, tr, ho):
-        set_global_seed(SEED)
+        set_global_seed(self.seed)
         m = self._train(tr, self.max_rounds)
-        y_ho, x_ho = norm_target(ho), _x(ho, self.cols)
+        y_ho, x_ho = norm_target(ho, self.y_clip), _x(ho, self.cols)
         scores = {k: pearson(y_ho, m.predict(x_ho, num_iteration=k))
                   for k in range(self.step * 2, self.max_rounds + 1, self.step)}
         self.best_rounds = _best_k(scores)
@@ -111,7 +137,7 @@ class LGBModel:
         return scores
 
     def refit(self, full):
-        set_global_seed(SEED)
+        set_global_seed(self.seed)
         self.model = self._train(full, self.best_rounds)
 
     def predict(self, frame):
@@ -121,7 +147,7 @@ class LGBModel:
         return pd.Series(self.model.feature_importance("gain"), index=self.cols)
 
     def state(self):
-        return dict(model_str=self.model.model_to_string(), best_rounds=self.best_rounds)
+        return dict(model_str=self.model.model_to_string(), best_rounds=self.best_rounds, seed=self.seed)
 
 
 # ---------------------------------------------------------------------------
@@ -139,21 +165,25 @@ class CatModel:
         **CAT_SEED_PARAMS,
     )
 
-    def __init__(self, cols):
+    y_clip = GBDT_Y_CLIP
+
+    def __init__(self, cols, seed: int = SEED):
         self.cols = cols
+        self.seed = seed
+        self.params = {**self.params, "random_seed": seed}
         self.best_rounds = None
         self.model = None
 
     def _train(self, frame, rounds):
         from catboost import CatBoostRegressor
         m = CatBoostRegressor(iterations=rounds, **self.params)
-        m.fit(_x(frame, self.cols), norm_target(frame))
+        m.fit(_x(frame, self.cols), norm_target(frame, self.y_clip))
         return m
 
     def fit(self, tr, ho):
-        set_global_seed(SEED)
+        set_global_seed(self.seed)
         m = self._train(tr, self.max_rounds)
-        y_ho = norm_target(ho)
+        y_ho = norm_target(ho, self.y_clip)
         scores = {}
         for i, p in enumerate(m.staged_predict(_x(ho, self.cols), eval_period=self.step), 1):
             k = i * self.step
@@ -164,7 +194,7 @@ class CatModel:
         return scores
 
     def refit(self, full):
-        set_global_seed(SEED)
+        set_global_seed(self.seed)
         self.model = self._train(full, self.best_rounds)
 
     def predict(self, frame):
@@ -177,7 +207,62 @@ class CatModel:
         return pd.Series(self.model.get_feature_importance(), index=self.cols)
 
     def state(self):
-        return dict(model=self.model, best_rounds=self.best_rounds)
+        return dict(model=self.model, best_rounds=self.best_rounds, seed=self.seed)
+
+
+# ---------------------------------------------------------------------------
+# A3. XGBoost（深度优先强正则 + Pseudo-Huber）
+# ---------------------------------------------------------------------------
+class XGBModel:
+    name = "xgb"
+    max_rounds = 2000
+    step = 50
+    y_clip = GBDT_Y_CLIP
+    params = dict(
+        objective="reg:pseudohubererror", huber_slope=1.0,   # slope = 1σ（目标已归一化）
+        max_depth=4, learning_rate=0.02, subsample=0.8, colsample_bytree=0.6,
+        min_child_weight=2000, reg_alpha=5.0, reg_lambda=20.0,
+        tree_method="hist", grow_policy="depthwise", n_jobs=N_THREADS, verbosity=0,
+        **XGB_SEED_PARAMS,
+    )
+
+    def __init__(self, cols, seed: int = SEED):
+        self.cols = cols
+        self.seed = seed
+        self.params = {**self.params, "random_state": seed, "seed": seed}
+        self.best_rounds = None
+        self.model = None
+
+    def _train(self, frame, rounds):
+        from xgboost import XGBRegressor
+        m = XGBRegressor(n_estimators=rounds, **self.params)
+        m.fit(_x(frame, self.cols), norm_target(frame, self.y_clip))
+        return m
+
+    def fit(self, tr, ho):
+        set_global_seed(self.seed)
+        m = self._train(tr, self.max_rounds)
+        y_ho, x_ho = norm_target(ho, self.y_clip), _x(ho, self.cols)
+        scores = {k: pearson(y_ho, m.predict(x_ho, iteration_range=(0, k)))
+                  for k in range(self.step * 2, self.max_rounds + 1, self.step)}
+        self.best_rounds = _best_k(scores)
+        self.model = m
+        return scores
+
+    def refit(self, full):
+        set_global_seed(self.seed)
+        self.model = self._train(full, self.best_rounds)
+
+    def predict(self, frame):
+        return self.model.predict(_x(frame, self.cols), iteration_range=(0, self.best_rounds))
+
+    def importance(self) -> pd.Series:
+        g = self.model.get_booster().get_score(importance_type="total_gain")
+        return pd.Series([g.get(f"f{i}", 0.0) for i in range(len(self.cols))], index=self.cols)
+
+    def state(self):
+        return dict(model_json=self.model.get_booster().save_raw("json"), best_rounds=self.best_rounds,
+                    seed=self.seed)
 
 
 # ---------------------------------------------------------------------------
@@ -186,9 +271,11 @@ class CatModel:
 class RidgeModel:
     name = "ridge"
     alphas = [1e1, 1e2, 1e3, 1e4, 1e5]
+    y_clip = Y_CLIP
 
-    def __init__(self, cols):
+    def __init__(self, cols, seed: int = SEED):   # 确定性模型，seed 不起作用
         self.cols = cols
+        self.seed = seed
         self.alpha = None
 
     def _prep_fit(self, frame):
@@ -205,11 +292,11 @@ class RidgeModel:
     def _train(self, frame, alpha):
         from sklearn.linear_model import Ridge
         x = self._prep_fit(frame)
-        return Ridge(alpha=alpha).fit(x, norm_target(frame))
+        return Ridge(alpha=alpha).fit(x, norm_target(frame, self.y_clip))
 
     def fit(self, tr, ho):
         scores = {}
-        y_ho = norm_target(ho)
+        y_ho = norm_target(ho, self.y_clip)
         for a in self.alphas:
             m = self._train(tr, a)
             scores[a] = pearson(y_ho, m.predict(self._prep(ho)))
@@ -229,15 +316,15 @@ class RidgeModel:
 
 
 class RegimeRidgeModel(RidgeModel):
-    """低维交互专家：只用 REGIME_COLS 的 16 个特征，α 网格偏向强正则。
+    """低维交互专家：只用 REGIME_COLS 的 12 个特征，α 网格偏向强正则。
     预处理（折内 Winsorize + StandardScaler）与训练方式与 RidgeModel 相同。"""
     name = "regime_ridge"
     alphas = [1e3, 1e4, 1e5, 5e5]
 
-    def __init__(self, cols):
+    def __init__(self, cols, seed: int = SEED):
         missing = [c for c in REGIME_COLS if c not in cols]
         assert not missing, f"regime_ridge 缺少特征: {missing}"
-        super().__init__(list(REGIME_COLS))
+        super().__init__(list(REGIME_COLS), seed)
 
 
 # ---------------------------------------------------------------------------
@@ -282,10 +369,11 @@ class NNModel:
     lr = 1e-3
     weight_decay = 1e-4
 
-    def __init__(self, cols, table: pd.DataFrame):
+    def __init__(self, cols, table: pd.DataFrame, seed: int = SEED):
         import torch
         torch.set_num_threads(N_THREADS)
         self.cols = cols
+        self.seed = seed
         # 整张拼接表的特征矩阵（NaN→0），按行号取窗口
         self.X = torch.from_numpy(np.nan_to_num(_x(table, cols), nan=0.0))
         self.row_of = pd.Series(np.arange(len(table)), index=table["Timestamp"].values)
@@ -313,8 +401,8 @@ class NNModel:
 
     def fit(self, tr, ho):
         import torch
-        set_global_seed(SEED)
-        gen = torch.Generator().manual_seed(SEED)
+        set_global_seed(self.seed)
+        gen = torch.Generator().manual_seed(self.seed)
         rows = self._rows(tr)
         y = torch.from_numpy(norm_target(tr, NN_Y_CLIP).astype("float32"))
         ho_rows, y_ho = self._rows(ho), norm_target(ho, NN_Y_CLIP)
@@ -352,4 +440,4 @@ class NNModel:
         import torch
         torch.save(self.net.state_dict(), buf)
         return dict(state_dict=buf.getvalue(), best_epoch=self.best_epoch,
-                    seq_len=self.seq_len, n_feat=len(self.cols))
+                    seq_len=self.seq_len, n_feat=len(self.cols), seed=self.seed)
