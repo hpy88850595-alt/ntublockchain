@@ -4,7 +4,7 @@
 - load_train / load_test：按时间戳升序排列，并断言 15 分钟等距、无重复、无缺失、价格为正。
 - concat_train_test：只拼接 OHLCV（绝不带入 Target），返回 (full_ohlcv, test_start_idx)。
   full_ohlcv.iloc[:test_start_idx] 是训练期，full_ohlcv.iloc[test_start_idx:] 是测试期。
-- verify_target：用拼接后的 Close 重算 ln(C_{t+1}/C_t)，核对给定 Target（含最后一行跨越 train/test 边界）。
+- verify_target：只用训练期 Close 重算 ln(C_{t+1}/C_t) 核对给定 Target（不读取 test 的 Close）。
 """
 from __future__ import annotations
 
@@ -84,11 +84,15 @@ def split_at_test_start(obj, test_start_idx: int):
 
 
 def verify_target(full: pd.DataFrame, train_df: pd.DataFrame, tol: float = 1e-9) -> float:
-    """用拼接后的 Close 重算 Target，返回最大绝对误差（最后一行借用 test 首根 Close）。"""
+    """用训练期自身的 Close 重算 Target，返回最大绝对误差。
+
+    只比较前 n-1 行：最后一行的 Target 依赖 test 首根 Close，按规定不读取 test 的 Close 做收益计算，
+    该行直接采用 train.csv 给定的标签。
+    """
     n = len(train_df)
-    c = full["Close"].to_numpy()
-    recomputed = np.log(c[1:n + 1] / c[:n])
-    err = float(np.max(np.abs(recomputed - train_df[C.TARGET_COL].to_numpy())))
+    c = full["Close"].to_numpy()[:n]
+    recomputed = np.log(c[1:] / c[:-1])
+    err = float(np.max(np.abs(recomputed - train_df[C.TARGET_COL].to_numpy()[:-1])))
     assert err < tol, f"Target 与 ln(C[t+1]/C[t]) 不一致，max_err={err:.3e}"
     return err
 
