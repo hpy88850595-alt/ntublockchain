@@ -26,6 +26,8 @@ BLENDS = {
     "xgb + mlp（50/50）": {"xgb": 0.5, "mlp": 0.5},
     "现有 4 模型（cat/lgb/ridge/regime）": {"cat": 0.3, "lgb": 0.3, "ridge": 0.2, "regime_ridge": 0.2},
     "全部 6 模型": {"cat": 0.15, "lgb": 0.15, "xgb": 0.15, "mlp": 0.15, "ridge": 0.2, "regime_ridge": 0.2},
+    "xgb + mlp2（50/50）": {"xgb": 0.5, "mlp2": 0.5},
+    "6 模型（mlp2 替换 mlp）": {"cat": 0.15, "lgb": 0.15, "xgb": 0.15, "mlp2": 0.15, "ridge": 0.2, "regime_ridge": 0.2},
 }
 
 
@@ -35,7 +37,7 @@ def main() -> int:
     y = train[C.TARGET_COL].to_numpy()
     sigma = feats["causal_sigma"].to_numpy()
     folds = PurgedEmbargoTimeSeriesSplit().get_folds(i0)
-    names = ["cat", "lgb", "xgb", "mlp", "ridge", "regime_ridge"]
+    names = ["cat", "lgb", "xgb", "mlp", "mlp2", "mlp2base", "ridge", "regime_ridge"]
     pr = {n: np.load(out_dir / f"pred_{n}.npz") for n in names}
     oof = {n: pr[n]["oof"] for n in names}
 
@@ -50,7 +52,7 @@ def main() -> int:
             out[va] = final_pred(Z, np.array(list(wd.values())), sigma[va])
         return out
 
-    rows = [evaluate_oof(y, oof[n], folds, f"{n}（单模）") for n in ("xgb", "mlp", "cat", "lgb")]
+    rows = [evaluate_oof(y, oof[n], folds, f"{n}（单模）") for n in ("xgb", "mlp", "mlp2base", "mlp2", "cat", "lgb")]
     bl_oof = {k: blend_oof(w) for k, w in BLENDS.items()}
     rows += [evaluate_oof(y, o, folds, k) for k, o in bl_oof.items()]
     rows14 = [evaluate_oof(y, o, folds[1:], k + " F1–F4") for k, o in bl_oof.items()]
