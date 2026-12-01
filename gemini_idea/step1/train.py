@@ -26,6 +26,7 @@ import features as FE
 import models as M
 from cv import PurgedEmbargoTimeSeriesSplit, evaluate_oof, format_results, pearson
 from data import concat_train_test, load_test, load_train
+from mlp_np import MLPNP
 from xgb_mlp import MLPPearson, XGBPearson
 
 TRAIN_START = pd.Timestamp("2017-01-01")
@@ -148,6 +149,12 @@ def build(name: str, quick: bool = False, fixed=None):
         return CatPearson(fixed_rounds=fixed, **kw)
     if name == "xgb":
         return XGBPearson(fixed_rounds=fixed, **kw)
+    if name == "mlp2":        # 调参选中：128-64、无 dropout、Pearson 相关性损失
+        return MLPNP(hidden=(128, 64), dropout=0.0, loss="corr", fixed_rounds=fixed,
+                     **(dict(max_epochs=6, min_epochs=2, patience=2) if quick else {}))
+    if name == "mlp2base":    # numpy 实现的基线：128-64、无 dropout、MSE
+        return MLPNP(hidden=(128, 64), dropout=0.0, loss="mse", fixed_rounds=fixed,
+                     **(dict(max_epochs=6, min_epochs=2, patience=2) if quick else {}))
     if name == "mlp":
         return MLPPearson(fixed_rounds=fixed, **(dict(max_epochs=6, min_epochs=2, patience=2) if quick else {}))
     return M.RidgeCV([fixed] if fixed is not None else M.make_specs()[name].factory().alphas)
@@ -159,7 +166,7 @@ def fold_config(m):
 
 def final_setting(name: str, per_fold: list):
     """5 折配置 → final 模型的固定设置：树取全部（折×种子）最佳轮数的中位数，Ridge 取 alpha 的几何中位数。"""
-    if name in ("lgb", "cat", "xgb", "mlp"):
+    if name in ("lgb", "cat", "xgb", "mlp", "mlp2", "mlp2base"):
         return int(np.median(np.concatenate([np.atleast_1d(v) for v in per_fold])))
     return float(f"{np.exp(np.median(np.log(per_fold))):.6g}")   # 去掉 exp/log 的浮点噪声
 OUT_DIR = C.PKG_DIR / "outputs"
@@ -192,7 +199,9 @@ def main(argv=None) -> None:
 
     specs = dict(M.make_specs(args.quick))
     specs["xgb"] = M.ModelSpec("xgb", "base", 8.0, None)          # 55 基础特征，clip ±8（同 lgb/cat）
-    specs["mlp"] = M.ModelSpec("mlp", "all", 5.0, None)           # 60 个特征，clip ±5（同 ridge）
+    specs["mlp"] = M.ModelSpec("mlp", "all", 5.0, None)
+    specs["mlp2"] = M.ModelSpec("mlp2", "all", 5.0, None)
+    specs["mlp2base"] = M.ModelSpec("mlp2base", "all", 5.0, None)           # 60 个特征，clip ±5（同 ridge）
     for name in args.models.split(","):
         path = out_dir / f"pred_{name}.npz"
         if path.exists() and not args.force:
