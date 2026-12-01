@@ -79,7 +79,7 @@ def fit_predict_ridge(Xtr, ytr, yev, Xva, alphas=(1e2, 1e3, 1e4, 1e5)):
     return Xva @ coef + b, a
 
 
-def main():
+def main(report_only: bool = False):
     train, _, full, i0, feats1 = load_matrix()
     feats2 = F2.build_features_v2(full)
     assert (feats1["causal_sigma"].to_numpy() == feats2["causal_sigma"].to_numpy()).all()
@@ -97,7 +97,13 @@ def main():
     sets = {"v1": (feats1, fs1), "v2": (feats2, fs2)}
 
     results, store = [], {}
-    for fname, (F, fs) in sets.items():
+    if report_only:                                   # 从已保存的 OOF 重建结果表（不重训）
+        saved = np.load(C.PKG_DIR / "outputs" / "exp_features_targets.npz")
+        for fname in sets:
+            for model in ("ridge", "lgb"):
+                for tname in HORIZONS:
+                    results.append(evaluate_oof(y_raw, saved[f"{model}_{fname}_{tname}"], folds, f"{model}/{fname}/{tname}"))
+    for fname, (F, fs) in ({} if report_only else sets).items():
         for model in ("ridge", "lgb"):
             X = F[fs["all" if model == "ridge" else "base"]].to_numpy(float)
             clip = 5.0 if model == "ridge" else 8.0
@@ -117,21 +123,22 @@ def main():
                         m = LGBEval().fit(X[tr], y[tr], yev[tr])
                         oof[va] = m.predict(X[va])
                         cfg.append(m.best_iters)
-                name = f"{model} | {fname} | {tname}"
+                name = f"{model}/{fname}/{tname}"
                 r = evaluate_oof(y_raw, oof, folds, name)
                 results.append(r)
                 store[name] = oof
                 print(f"{name:26s} F={np.round(r['fold_rho'], 4)} mean={r['mean']:+.4f} m−s={r['mean_minus_std']:+.4f} "
                       f"pooled={r['pooled_rho']:+.4f}  cfg={cfg}  {time.time() - t0:.0f}s", flush=True)
-    np.savez(C.PKG_DIR / "outputs" / "exp_features_targets.npz", **{k.replace(" | ", "_"): v for k, v in store.items()})
+    if not report_only:
+        np.savez(C.PKG_DIR / "outputs" / "exp_features_targets.npz", **{k.replace("/", "_"): v for k, v in store.items()})
 
     # ---- 报告：逐折相对基线 ---------------------------------------------------------
     L = ["# 特征 / 目标对照实验（5 折 OOF，原始预测 vs 原始 Target 的 Pearson ρ）", "",
          "基线 = v1 特征 + 1step 目标。「逐折更优」= 5 折中该变体 ρ 高于基线的折数。", "", format_results(results), "",
          "## 相对基线（同模型）", "", "| 变体 | ΔMean | ΔMean−Std | ΔPooled | 逐折更优 |", "|---|---|---|---|---|"]
-    base = {m: next(r for r in results if r["name"] == f"{m} | v1 | 1step") for m in ("ridge", "lgb")}
+    base = {m: next(r for r in results if r["name"] == f"{m}/v1/1step") for m in ("ridge", "lgb")}
     for r in results:
-        m = r["name"].split(" | ")[0]
+        m = r["name"].split("/")[0]
         b = base[m]
         if r is b:
             continue
@@ -143,4 +150,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+    main(report_only="--report-only" in sys.argv)
