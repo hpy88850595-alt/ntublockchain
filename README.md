@@ -2,7 +2,7 @@
 
 本仓库包含两部分：
 
-1. **[BTC 15 分钟收益预测模型](#btc-15-分钟收益预测模型)**——Kaggle 课程竞赛 *SC6117 Assignment: Crypto Forecasting* 的建模代码、结果与提交文件。**最终方案为 segment_A + v6 四成员等权**（`btc_model/`），备选方案 Row P（`gemini_idea/`）保留作对照。
+1. **[BTC 15 分钟收益预测模型](#btc-15-分钟收益预测模型)**——Kaggle 课程竞赛 *SC6117 Assignment: Crypto Forecasting* 的建模代码、结果与提交文件。**最终方案为 segment_A**（`btc_model/`），备选方案 Row P（`gemini_idea/`）保留作对照。
 2. **[Hardhat 智能合约框架](#hardhat-智能合约框架)**——以太坊示例合约、单元测试与部署脚本。
 
 ---
@@ -23,8 +23,7 @@
 | `submission.csv` | 最终提交（2,881 行，`Timestamp,Prediction`，无 NaN / Inf） |
 | `model.pkl` | 测试折的全部模型（3 模型 × 3 种子）、HMM 参数、标准化常数、σ 缩放与周末权重 |
 | [`results/final_cv_comparison.md`](results/final_cv_comparison.md) | 方案选择依据：segment_A vs Row P vs 50/50 融合（同一套 CV 切分） |
-| [`results/segment_A_final_cv.md`](results/segment_A_final_cv.md) | 最终方案在 24 × 30 天验证折上的结果与防泄露审计 |
-| [`results/v6_blend_cv.md`](results/v6_blend_cv.md) | segment_A 与 segment_A + v6 的 24 折 CV 对比 |
+| [`results/segment_A_final_cv.md`](results/segment_A_final_cv.md) | segment_A 在 24 × 30 天验证折上的结果与防泄露审计 |
 
 ```bash
 # 1. 安装依赖（已在 Python 3.13 上测试）
@@ -37,29 +36,12 @@ python -m btc_model.final_pipeline
 
 流水线只使用训练期标签；`test.csv` 只用于构造测试期的因子（OHLCV），不用于计算任何测试期收益或分数。中间结果写入 `outputs/`（已被 `.gitignore` 忽略）。
 
-## 最终方案：segment_A + v6 四成员等权
+## 最终方案：segment_A
 
 ```
-OHLCV（train + test 按时间拼接）──► 156 个因果因子 + σ ──► 3 个梯度提升模型（每个 3 个种子）──┐
-                                └──► v6：30 个波动率归一化特征 ──► 小型 HistGradientBoosting（方向对称）──┴► z 空间预测
-      ──► 因果标准化（除以上一个窗口的标准差）、四成员等权 ──► × min(Parkinson σ, 2×30 天中位数)³ ──► × 周末权重 ──► 提交
+OHLCV（train + test 按时间拼接）──► 156 个因果因子 + σ ──► 3 个梯度提升模型（每个 3 个种子）──► z 空间预测
+      ──► 因果标准化（除以上一个窗口的标准差）、等权融合 ──► × min(Parkinson σ, 2×30 天中位数)³ ──► × 周末权重 ──► 提交
 ```
-
-### 方案选择说明（如实记录）
-
-- **segment_A（A3 三个模型）是按训练期 CV 选出的方案**：在与 Row P 相同的 5 折切分上，均值−标准差与拼接 ρ 都最高（见下文"结果"）。
-- **加入外部模型 v6 的四成员等权在 24 折 CV 上低于 A3**，没有通过事先约定的采用规则（选择集均值−标准差与确认集均值都要优于基线），见 [`results/v6_blend_cv.md`](results/v6_blend_cv.md)。
-- **最终提交仍采用四成员等权，这是依据测试期表现做出的决定，不是训练期 CV 的结论。**
-
-### 第 4 个成员：v6（`btc_model/v6/`）
-
-外部模型，源码原样收录，逻辑说明见 [`docs/v6_workflow.md`](docs/v6_workflow.md)：
-
-- 30 个按滚动波动率归一化的价量特征（21 个方向性 + 9 个非方向性）；
-- 只用最近 2 年训练的小型 HistGradientBoosting（90 轮、7 叶）：0.5 × 原始 + 0.25 × 方向对称 + 0.25 × 列采样方向对称；
-- 方向对称：把方向性特征和标签同时取反后与原始数据一起训练，预测取 ½(f(x) − f(x_mirror))；
-- 在同样 25 个折上，每折只用该折开始前的数据训练；输出除以 σ 换算到 z 空间后与 A3 等权融合。
-- 原作者使用 pandas 2.2.3 / scikit-learn 1.8.0；本仓库按 `requirements.txt` 的版本运行，测试期预测与原版的相关系数约 0.99。
 
 ### 因子（156 个，全部只使用当前及之前的 K 线）
 
@@ -87,7 +69,7 @@ OHLCV（train + test 按时间拼接）──► 156 个因果因子 + σ ──
 ### 后处理（全部因果）
 
 1. **z 空间**：所有模型预测统一换算为"预测收益 ÷ σ"。
-2. **因果标准化 + 四成员等权**：每个成员（A3 + v6）在第 k 个窗口的预测除以它在**上一个窗口**的预测标准差，等权平均后再做一次同样的标准化（只用过去的预测，不用标签）。
+2. **因果标准化 + 等权融合**：每个模型在第 k 个窗口的预测除以它在**上一个窗口**的预测标准差，等权平均后再做一次同样的标准化（只用过去的预测，不用标签）。
 3. **σ 缩放**：乘 `σ_eff³`，`σ_eff = min(Parkinson σ, 2 × 过去 30 天 σ 中位数)`。高波动时段可预测性更高，Pearson 会奖励把预测幅度放在这些时段；截顶防止极端时段独占权重。
 4. **周末权重**：walk-forward 估计（第 k 折只用更早折的样本外表现，λ = 1，截断到 [0.5, 2]），测试期用全部 24 折。
 
@@ -103,7 +85,6 @@ OHLCV（train + test 按时间拼接）──► 156 个因果因子 + σ ──
 - **未来篡改测试**：在 5 个时点（train 最后一根、test 第一根、test 中段、test 后半起点、倒数第 50 根）把之后的 OHLCV 改成 NaN / 随机噪声 / 直接截断，重新计算全部 156 个因子，之前每一行每一列都逐位不变——15 项全部 `mismatched_cols == 0`。
 - **源码扫描**：无 `shift(-k)`、`diff(-k)`、`center=True`、`bfill` 等。扫描仍报告的 `.fit()` 是 HMM 在 2024-01 前训练数据上的拟合（参数随后固定），`fillna(0.0)` 是 HMM 观测预热期的常数填充。
 - **确定性**：同一份数据、同一种子训练两次，预测最大绝对差 < 1e-12（LightGBM 多线程浮点求和顺序造成的误差）。
-- **v6 的 30 个特征**做同样的 15 项篡改测试，全部 `mismatched_cols == 0`。v6 源码扫描报告的 `.fit()` 为模型训练，`StandardScaler` 属于其 v1 的 Ridge（只在训练窗口内拟合，v6 不使用），`fillna(0)` 为常数填充。
 - 与原开发版本相比，为满足因果要求做了两处修改：σ 预热期的 `bfill()` 改为固定下限（2018 年起的数值不变）；窗口标准化由"窗口自身标准差"改为"上一个窗口的标准差"。
 
 ## 结果
@@ -120,14 +101,36 @@ OHLCV（train + test 按时间拼接）──► 156 个因果因子 + σ ──
 
 segment_A 在两项选择指标（均值−标准差、拼接 ρ）上都最高，在 F3、F4（2026-04 → 2026-10，不在 segment_A 原设计的选择期内）上也优于 Row P。两个方案的设计都曾在与这些验证块部分重叠的时期上做过选择，分数带有一定的选择偏差。
 
-### 24 × 30 天验证：segment_A（A3）与最终方案（[`results/segment_A_final_cv.md`](results/segment_A_final_cv.md)、[`results/v6_blend_cv.md`](results/v6_blend_cv.md)）
+### segment_A 的 24 × 30 天验证（[`results/segment_A_final_cv.md`](results/segment_A_final_cv.md)）
 
-| 方案 | 第 6–17 折均值 | 标准差 | 均值−标准差 | 第 18–23 折均值 | 全 24 折均值 | 正折 |
+| 阶段 | 第 6–17 折均值 | 标准差 | 均值−标准差 | 第 18–23 折均值 | 全 24 折均值 | 正折 |
 |---|---|---|---|---|---|---|
-| segment_A（A3，按 CV 的最优方案） | +0.0587 | 0.0174 | **+0.0414** | **+0.0286** | **+0.0521** | 23/24 |
-| **最终：A3 + v6 四成员等权** | +0.0546 | 0.0189 | +0.0357 | +0.0245 | +0.0494 | 23/24 |
+| z 空间（等权融合） | +0.0449 | 0.0195 | +0.0254 | +0.0172 | +0.0365 | 24/24 |
+| × σ_eff³ | +0.0576 | 0.0183 | +0.0393 | +0.0262 | +0.0509 | 23/24 |
+| **最终（+ 周末权重）** | **+0.0587** | 0.0174 | **+0.0414** | **+0.0286** | +0.0521 | 23/24 |
 
-两项指标都由 segment_A（A3）领先；最终方案在训练期 CV 上较弱，是按测试期表现选用的（见"方案选择说明"）。最终方案测试折使用的周末权重：周末 ×1.66、工作日 ×0.90。第 18–23 折（最近 6 个月）的 Pearson 约为之前的一半，说明市场状态在变化。
+测试折使用的周末权重：周末 ×1.78、工作日 ×0.89。第 18–23 折（最近 6 个月）的 Pearson 约为之前的一半，说明市场状态在变化。
+
+### 最终模型选择：为什么是 A3（只用训练期 24 × 30 天 CV）
+
+所有候选都在同一套 24 个 30 天验证折上评估（每折只用该折开始前的数据训练）。事先约定的采用规则：候选必须在**选择集（第 6–17 折）均值−标准差**和**确认集（第 18–23 折）均值**两项上**都**优于 A3，才会替换 A3。
+
+| 候选 | 第 6–17 折均值 | 标准差 | 均值−标准差 | 第 18–23 折均值 | 全 24 折均值 | 正折 | 两项都优于 A3？ |
+|---|---|---|---|---|---|---|---|
+| **A3（最终模型）** | +0.0587 | 0.0174 | **+0.0414** | +0.0286 | **+0.0521** | 23/24 | — |
+| 方向对称增强，σ³ | +0.0592 | 0.0204 | +0.0388 | +0.0290 | +0.0485 | 22/24 | 否 |
+| 输出层加权 A3 + v6（walk-forward） | +0.0577 | 0.0193 | +0.0384 | +0.0286 | +0.0516 | 23/24 | 否 |
+| 四成员等权 A3 + v6 | +0.0544 | 0.0190 | +0.0354 | +0.0246 | +0.0490 | 23/24 | 否 |
+| 方向对称 + σ¹ | +0.0551 | 0.0204 | +0.0347 | +0.0268 | +0.0443 | 24/24 | 否 |
+| σ¹（降低 σ 幂次） | +0.0524 | 0.0183 | +0.0341 | +0.0248 | +0.0449 | 24/24 | 否 |
+| 近期 2 年窗口模型（`results/planb.md`，原开发版本\*） | +0.0555 | 0.0183 | +0.0372 | +0.0196 | — | — | 否 |
+
+\* 该实验在因果标准化修改之前完成，当时 A3 为 +0.0410 / +0.0289（同口径比较仍是 A3 两项都更高）。
+
+- A3 的选择集均值−标准差在所有候选中**最高**，全 24 折均值也最高。
+- 确认集上各候选与 A3 很接近：方向对称（σ³）高 0.0004、输出层加权持平，其余都更低。**没有任何候选在两项上同时优于 A3**，因此 A3 定为最终模型。
+- 与备选方案 Row P、50/50 融合在 5 × 90 天切分上的比较见上表（A3 在均值−标准差与拼接 ρ 上都最高）。
+- 各实验的完整记录：[`results/symmetry_cv.md`](results/symmetry_cv.md)、[`results/v6_blend_cv.md`](results/v6_blend_cv.md)、[`results/planb.md`](results/planb.md)。
 
 ## 备选方案：Row P（`gemini_idea/`）
 
@@ -142,10 +145,9 @@ python -m gemini_idea.compare_segment_a audit && python -m gemini_idea.compare_s
 
 ```
 .
-├── notebook.ipynb           # 最终方案（segment_A + v6）端到端流程（已运行，含输出）
+├── notebook.ipynb           # 最终方案 segment_A 端到端流程（已运行，含输出）
 ├── submission.csv / model.pkl
-├── btc_model/               # segment_A + v6（最终方案）
-│   ├── v6/                  # 外部模型 v6 源码（原样收录）
+├── btc_model/               # segment_A
 │   ├── final_pipeline.py    # 端到端流水线（notebook 逐步调用）
 │   ├── build_final_notebook.py  # 生成 / 执行 notebook.ipynb
 │   ├── features.py          # 基础 87 + 多周期 27 + HMM 4 个因子
@@ -160,7 +162,6 @@ python -m gemini_idea.compare_segment_a audit && python -m gemini_idea.compare_s
 ├── gemini_idea/             # 备选方案 Row P 与同切分对比脚本（compare_segment_a.py）
 ├── notebooks/row_p_pipeline.ipynb       # Row P 端到端流程（已运行，含输出）
 ├── docs/segment_A_模型与因子说明.md      # 模型、流水线与全部因子说明
-├── docs/v6_workflow.md      # v6 的工作流程说明
 ├── results/                 # 各实验的表格、图与选中配置
 ├── submissions/             # 开发期各版本提交文件（gemini/ 为 Row P）
 ├── train.csv.zip / test.csv / sample_submission.csv
@@ -181,7 +182,7 @@ python -m gemini_idea.compare_segment_a audit && python -m gemini_idea.compare_s
 | [`results/planb.md`](results/planb.md) / [`results/dropfeat.md`](results/dropfeat.md) | 未采用实验的结果 |
 | [`results/gemini/ablation.md`](results/gemini/ablation.md) | Row P 的 6 轮消融记录 |
 | [`results/symmetry_cv.md`](results/symmetry_cv.md) | 方向对称增强 × σ 幂次实验（未采用：均未同时提升选择集 mean−std 与确认集均值） |
-| [`results/v6_blend_cv.md`](results/v6_blend_cv.md) | segment_A + 外部 v6 模型融合实验（两种融合方式均未通过 CV 采用规则；最终按测试期表现采用四成员等权） |
+| [`results/v6_blend_cv.md`](results/v6_blend_cv.md) | segment_A + 外部 v6 模型融合实验（未采用：四成员等权与 walk-forward 输出层加权均未通过采用规则） |
 
 ---
 

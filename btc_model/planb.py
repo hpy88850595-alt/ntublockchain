@@ -5,7 +5,7 @@
   B1 = A3 + 2 年窗口版本；B2 = A3 + 1 年窗口版本；B3 = A3 + 1 年 + 2 年
   B4 = 仅 2 年窗口；B5 = 仅 1 年窗口
 每个变体走相同流程：z 归一等权 → park96 σ 截顶 2× → p=3 → 周末权重（walk-forward, λ=1）。
-选择：第 6–17 折 mean−std；确认：第 18–23 折；测试期分数只在选择之后计算。
+选择：第 6–17 折 mean−std；确认：第 18–23 折（只用训练期标签）。
 """
 import glob, json, os, sys
 import numpy as np, pandas as pd

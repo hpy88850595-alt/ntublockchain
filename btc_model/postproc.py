@@ -7,7 +7,7 @@
   2. 指数平滑：窗口内按时间 EWM(halflife=h 根)；
   3. 再按窗口标准差归一，截尾到 ±c；
   4. 乘 σ_eff^p，σ_eff = 所选 σ 估计，截顶到 cap × 过去 30 天 σ 中位数。
-选择规则同前：第 0–17 折 mean−std 最高；第 18–23 折只做确认；测试期分数只在选择之后计算。
+选择规则同前：第 0–17 折 mean−std 最高；第 18–23 折只做确认（只用训练期标签）。
 """
 import glob, itertools, json, os, sys
 import numpy as np, pandas as pd

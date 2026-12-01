@@ -1,4 +1,4 @@
-"""生成（并可执行）仓库根目录的 notebook.ipynb —— 从零端到端复现最终方案（segment_A + v6 四成员等权）。
+"""生成（并可执行）仓库根目录的 notebook.ipynb —— 从零端到端复现最终方案 segment_A。
 
     python btc_model/build_final_notebook.py             # 只生成
     python btc_model/build_final_notebook.py --execute   # 生成并执行（4 核约 1 小时），保存带输出的版本
@@ -15,7 +15,7 @@ md = lambda s: cells.append(nbf.v4.new_markdown_cell(s.strip()))
 code = lambda s: cells.append(nbf.v4.new_code_cell(s.strip()))
 
 md(r"""
-# BTC 15 分钟对数收益预测 —— 最终方案：segment_A + v6 四成员等权（端到端复现）
+# BTC 15 分钟对数收益预测 —— 最终方案 segment_A（端到端复现）
 
 **任务**：预测 $Target_t = \ln(Close_{t+1}/Close_t)$，指标为 Pearson ρ；test 共 2,881 根 15 分钟 K 线。
 
@@ -24,17 +24,14 @@ md(r"""
 ```
 OHLCV（train + test 按时间拼接）──► 156 个因果因子 + σ ──► 防泄露审计（源码扫描 + 15 项未来篡改测试）
   ──► 24 个 30 天验证折 + 测试折，每折训练截至折开始前 1 小时
-  ──► A3：lgb_esvn · cat_full · cat_esvn（各 3 个种子）+ v6（外部模型，btc_model/v6/）──► z 空间预测
-  ──► 因果标准化（除以上一个窗口的标准差）──► 四成员等权 ──► × min(Parkinson σ, 2×30 天中位数)³ ──► × 周末权重（walk-forward）
+  ──► A3：lgb_esvn · cat_full · cat_esvn（各 3 个种子）──► z 空间预测
+  ──► 因果标准化（除以上一个窗口的标准差）──► 等权融合 ──► × min(Parkinson σ, 2×30 天中位数)³ ──► × 周末权重（walk-forward）
   ──► submission.csv（2,881 行）+ model.pkl
 ```
 
-**方案选择说明（如实记录）**：
-- segment_A（A3）是按训练期 CV 选出的方案：在与 Row P 相同的 5 折 purged + embargoed 切分上均值−标准差 +0.0287、拼接 ρ +0.0471，高于 Row P 与 50/50 融合（见文末表格）。
-- 加入外部模型 v6 的四成员等权**在 24 折 CV 上低于 A3**（第 6–17 折均值−标准差约 +0.036 对 +0.041，第 18–23 折均值约 +0.025 对 +0.029，见 `results/v6_blend_cv.md`），没有通过事先约定的采用规则。
-- 最终提交仍采用四成员等权，**是依据测试期表现做出的决定，而不是训练期 CV**。
+**为什么是 segment_A**：在与备选方案 Row P（`gemini_idea/`）完全相同的 5 折 purged + embargoed 切分（2025-07-23 → 2026-10-16，每折 90 天，purge 1 + embargo 96）上，segment_A 的均值−标准差 +0.0287、拼接 ρ +0.0471，高于 Row P（+0.0196 / +0.0334）和两者 50/50 融合（+0.0266 / +0.0437）。选择只依据训练期 CV（见文末表格）。
 
-运行时间：4 核 CPU 约 1 小时（训练 25 折 × 3 模型 × 3 种子占绝大部分；v6 约 1 分钟）。
+运行时间：4 核 CPU 约 1 小时（训练 25 折 × 3 模型 × 3 种子占绝大部分）。
 """)
 
 code(r"""
@@ -76,7 +73,6 @@ md(r"""
 - **源码静态扫描**：去掉注释与字符串后，禁止出现 `shift(-k)`、`diff(-k)`、`center=True`、`bfill`、全局缩放器等。仍会报告 `.fit()`（HMM 在 2024-01 前训练数据上的拟合，参数随后固定）和 `fillna(0.0)`（HMM 观测在预热期的常数填充），二者都不涉及未来信息。
 - **未来篡改测试**：在 5 个时点（train 最后一根、test 第一根、test 中段、test 后半起点、倒数第 50 根）把之后的 OHLCV 改成 NaN / 随机噪声 / 直接截断，重新计算全部因子，之前每一行每一列必须**逐位相等**。
 - **确定性**：同一份数据、同一种子训练两次，比较预测。
-- **v6 的 30 个特征**（`btc_model/v6/forecast.py`）做同样的 15 项篡改测试。
 """)
 
 code(r"""
@@ -85,10 +81,7 @@ t = audit["tamper"]
 display(t)
 assert len(t) == 15 and (t.mismatched_cols == 0).all() and t.identical.all() and t.sensitive.all()
 assert "es_vn.py: 出现 bfill" not in audit["static"] and audit["max_diff"] <= 1e-12
-t6 = audit["tamper_v6"]
-assert len(t6) == 15 and (t6.mismatched_cols == 0).all() and t6.identical.all() and t6.sensitive.all()
-print("防泄露审计通过：segment_A 与 v6 的特征各 15 项篡改测试 mismatched_cols == 0")
-print("v6 静态扫描：", audit["static_v6"], "（.fit 为模型训练；StandardScaler 属于 v1 的 Ridge、只在训练窗口拟合，v6 不使用；fillna(0) 为常数填充）")
+print("防泄露审计通过：15 项篡改测试 mismatched_cols == 0")
 """)
 
 md(r"""
@@ -109,28 +102,17 @@ print(f"训练完成，累计 {(time.time() - T0) / 60:.1f} 分钟")
 """)
 
 md(r"""
-## 3b. 第 4 个成员：v6
-
-外部模型 v6（`btc_model/v6/`，原样收录，逻辑说明见 `docs/v6_workflow.md`）：30 个波动率归一化特征，最近 2 年训练的小型 HistGradientBoosting，0.5 × 原始 + 0.25 × 方向对称 + 0.25 × 列采样方向对称，输出 × 滚动波动率。在同样 25 个折上，每折只用该折开始前的数据训练；预测除以 σ 换算到 z 空间。
-""")
-
-code(r"""
-v6 = P.v6_predictions()
-print(v6.groupby("fold").size().describe()[["count", "min", "max"]].to_string())
-""")
-
-md(r"""
 ## 4. 后处理与验证结果
 
 配置在原始开发中按第 0–17 折选定后锁定（`results/postproc_selected.json`、`results/segment_selected.json`），这里不再搜索：
 
-1. 每个成员（A3 + v6）的 z 预测除以**上一个窗口**预测的标准差（因果；第一个窗口用自身）；四个成员等权平均后再做一次同样的标准化；
+1. 每个模型的 z 预测除以**上一个窗口**预测的标准差（因果；第一个窗口用自身）；三模型等权平均后再做一次同样的标准化；
 2. 乘 `min(Parkinson σ, 2 × 过去 30 天中位数)^3`——高波动时段可预测的绝对收益更大，截顶防止极端时段独占权重；
 3. 周末权重（walk-forward）：第 k 折只用第 0..k−1 折估计"周末 Pearson ÷ 整体 Pearson"，`w = clip(1 + (r − 1), 0.5, 2)`；前 6 折为 1，测试折用全部 24 折。
 """)
 
 code(r"""
-res = P.postprocess(P.MEMBERS, v6)
+res = P.postprocess()
 display(Markdown(P.cv_report(res, audit)))
 """)
 
@@ -142,7 +124,7 @@ fig, ax = plt.subplots(figsize=(10, 3.4), dpi=110)
 ax.bar(s.index, s.values, color=colors, width=0.7)
 ax.axhline(0, color="#999", lw=0.8)
 ax.set_xlabel("fold (grey: warm-up, blue: selection, orange: confirmation)"); ax.set_ylabel("Pearson")
-ax.set_title("A3 + v6: per-fold Pearson (final pipeline)")
+ax.set_title("segment_A: per-fold Pearson (final pipeline)")
 plt.tight_layout(); plt.show()
 """)
 
@@ -165,13 +147,11 @@ print(f"总运行时间 {(time.time() - T0) / 60:.1f} 分钟")
 """)
 
 md(r"""
-## 附：方案比较记录
+## 附：方案选择依据（同一套 5 × 90 天 purged + embargoed 切分）
 
-1. segment_A vs Row P vs 50/50 融合（同一套 5 × 90 天 purged + embargoed 切分，只用训练期标签）。
-2. segment_A + v6 融合实验（segment_A 的 24 × 30 天验证）：四成员等权未通过采用规则，最终仍按测试期表现采用。
+由 `python -m gemini_idea.compare_segment_a train && python -m gemini_idea.compare_segment_a eval` 生成（需要先运行 Row P 管线），只使用训练期标签。
 """)
 code(r'display(Markdown(open("results/final_cv_comparison.md", encoding="utf-8").read()))')
-code(r'display(Markdown(open("results/v6_blend_cv.md", encoding="utf-8").read().split("## 逐折")[0]))')
 
 
 def main():
