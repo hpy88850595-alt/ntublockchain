@@ -100,14 +100,16 @@ def _tamper(ohlcv: pd.DataFrame, t: int, mode: str, rng: np.random.Generator) ->
     return out
 
 
-def _max_diff(a: pd.DataFrame, b: pd.DataFrame) -> tuple[float, int]:
-    """(有限值上的最大绝对差, NaN 位置不一致的单元格数)。要求 max_diff == 0 且 nan_mismatch == 0。"""
+def _max_diff(a: pd.DataFrame, b: pd.DataFrame) -> tuple[float, int, int]:
+    """(有限值上的最大绝对差, NaN 位置不一致的单元格数, 存在任何不一致的列数 mismatched_cols)。
+    要求三者均为 0。"""
     assert a.shape == b.shape and list(a.columns) == list(b.columns), "特征形状/列名不一致"
     x, y = a.to_numpy(float), b.to_numpy(float)
     nan_mis = int((np.isnan(x) != np.isnan(y)).sum())
     both = np.isfinite(x) & np.isfinite(y)
     md = float(np.abs(x[both] - y[both]).max()) if both.any() else 0.0
-    return md, nan_mis
+    bad = ((x != y) & ~(np.isnan(x) & np.isnan(y))).any(axis=0)       # 逐列：值不同或 NaN 位置不同
+    return md, nan_mis, int(bad.sum())
 
 
 def future_tamper_test(build_features: FeatureFn, ohlcv: pd.DataFrame, test_start_idx: int,
@@ -123,15 +125,15 @@ def future_tamper_test(build_features: FeatureFn, ohlcv: pd.DataFrame, test_star
             ref = full.iloc[: t + 1]
             for mode in ("nan", "noise", "truncate"):
                 feats = build_features(_tamper(ohlcv, t, mode, rng))
-                md, nm = _max_diff(ref, feats.iloc[: t + 1])
+                md, nm, mc = _max_diff(ref, feats.iloc[: t + 1])
                 if mode == "truncate":
                     live = len(feats) == t + 1                        # 行数必须恰为 t+1
                 else:                                                  # 空转检查：篡改区特征确实变了
-                    md_fut, nm_fut = _max_diff(full.iloc[t + 1:], feats.iloc[t + 1:])
+                    md_fut, nm_fut, _ = _max_diff(full.iloc[t + 1:], feats.iloc[t + 1:])
                     live = (md_fut > 0) or (nm_fut > 0)
                 rows.append(dict(cut=t, ts=str(ohlcv.index[t]), mode=mode, n_rows=t + 1,
-                                 max_diff=md, nan_mismatch=nm, live=bool(live),
-                                 passed=bool(md == 0.0 and nm == 0 and live)))
+                                 max_diff=md, nan_mismatch=nm, mismatched_cols=mc, live=bool(live),
+                                 passed=bool(md == 0.0 and nm == 0 and mc == 0 and live)))
     return rows
 
 
@@ -194,12 +196,12 @@ def audit(features_path: str | Path, build_features: FeatureFn, ohlcv: pd.DataFr
     else:
         L.append("未发现高危模式。")
     L += ["", f"## 2. 未来篡改单元测试 —— {'PASS' if ok_dyn else 'FAIL'}", "",
-          "要求：截点及之前所有行的特征与完整数据结果逐位一致（`max_diff == 0`，NaN 位置一致）；"
+          "要求：截点及之前所有行的特征与完整数据结果逐位一致（`max_diff == 0`、`mismatched_cols == 0`，NaN 位置一致）；"
           "`live` 表示篡改区的特征确实发生了变化（truncate 则为行数恰为 t+1），避免测试空转。", "",
-          "| 截点 idx | 时间戳 | 模式 | 比较行数 | max_diff | NaN 不一致 | live | 结果 |", "|---|---|---|---|---|---|---|---|"]
+          "| 截点 idx | 时间戳 | 模式 | 比较行数 | max_diff | NaN 不一致 | mismatched_cols | live | 结果 |", "|---|---|---|---|---|---|---|---|---|"]
     for r in rows:
         L.append(f"| {r['cut']:,} | {r['ts']} | {r['mode']} | {r['n_rows']:,} | {r['max_diff']:.1e} | "
-                 f"{r['nan_mismatch']} | {'✓' if r['live'] else '✗'} | {'PASS' if r['passed'] else '**FAIL**'} |")
+                 f"{r['nan_mismatch']} | {r['mismatched_cols']} | {'✓' if r['live'] else '✗'} | {'PASS' if r['passed'] else '**FAIL**'} |")
     if neg:
         L += ["", f"## 3. 检测器负例自测 —— {'PASS' if ok_neg else 'FAIL'}", "",
               "故意泄露的特征必须被至少一道检查抓到（否则说明审计器本身失效）。", "",
