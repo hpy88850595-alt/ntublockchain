@@ -26,6 +26,7 @@ import features as FE
 import models as M
 from cv import PurgedEmbargoTimeSeriesSplit, evaluate_oof, format_results, pearson
 from data import concat_train_test, load_test, load_train
+from xgb_mlp import MLPPearson, XGBPearson
 
 TRAIN_START = pd.Timestamp("2017-01-01")
 MIN_ROUNDS, PATIENCE = 60, 80
@@ -145,6 +146,10 @@ def build(name: str, quick: bool = False, fixed=None):
         return LGBPearson(fixed_rounds=fixed, **kw)
     if name == "cat":
         return CatPearson(fixed_rounds=fixed, **kw)
+    if name == "xgb":
+        return XGBPearson(fixed_rounds=fixed, **kw)
+    if name == "mlp":
+        return MLPPearson(fixed_rounds=fixed, **(dict(max_epochs=6, min_epochs=2, patience=2) if quick else {}))
     return M.RidgeCV([fixed] if fixed is not None else M.make_specs()[name].factory().alphas)
 
 
@@ -154,7 +159,7 @@ def fold_config(m):
 
 def final_setting(name: str, per_fold: list):
     """5 折配置 → final 模型的固定设置：树取全部（折×种子）最佳轮数的中位数，Ridge 取 alpha 的几何中位数。"""
-    if name in ("lgb", "cat"):
+    if name in ("lgb", "cat", "xgb", "mlp"):
         return int(np.median(np.concatenate([np.atleast_1d(v) for v in per_fold])))
     return float(f"{np.exp(np.median(np.log(per_fold))):.6g}")   # 去掉 exp/log 的浮点噪声
 OUT_DIR = C.PKG_DIR / "outputs"
@@ -185,7 +190,9 @@ def main(argv=None) -> None:
     folds = PurgedEmbargoTimeSeriesSplit().get_folds(i0)
     print(f"训练行数（2017+）：{int(use.sum()):,} / {i0:,}；折数 {len(folds)}")
 
-    specs = M.make_specs(args.quick)
+    specs = dict(M.make_specs(args.quick))
+    specs["xgb"] = M.ModelSpec("xgb", "base", 8.0, None)          # 55 基础特征，clip ±8（同 lgb/cat）
+    specs["mlp"] = M.ModelSpec("mlp", "all", 5.0, None)           # 60 个特征，clip ±5（同 ridge）
     for name in args.models.split(","):
         path = out_dir / f"pred_{name}.npz"
         if path.exists() and not args.force:
