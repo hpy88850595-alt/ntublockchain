@@ -180,3 +180,4 @@ python -m gemini_idea.compare_segment_a audit && python -m gemini_idea.compare_s
 | [`results/gemini/ablation.md`](results/gemini/ablation.md) | Row P 的 6 轮消融记录 |
 | [`results/symmetry_cv.md`](results/symmetry_cv.md) | 方向对称增强 × σ 幂次实验（未采用：均未同时提升选择集 mean−std 与确认集均值） |
 | [`results/v6_blend_cv.md`](results/v6_blend_cv.md) | segment_A + 外部 v6 模型融合实验（未采用：四成员等权与 walk-forward 输出层加权均未通过采用规则） |
+| [`results/short_window_cv.md`](results/short_window_cv.md) | 短窗口稳健性实验：滚动标准化 7 / 10 天、σ 幂次 0.5 / 0.7、多周期平滑训练目标（均未通过采用规则，含 48 个 15 天切片对比） |
