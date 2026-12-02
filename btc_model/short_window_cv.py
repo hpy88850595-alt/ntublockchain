@@ -3,7 +3,7 @@
 ==============================================
 
     python -m btc_model.short_window_cv base    # A3 基线：24 个验证折 + 测试折（= final_pipeline.train_folds）
-    python -m btc_model.short_window_cv mh      # Exp 3：多周期平滑训练目标，重训 24 个验证折
+    python -m btc_model.short_window_cv mh      # Exp 3：多周期平滑训练目标，重训 24 个验证折（加 --test 同时训练测试折）
     python -m btc_model.short_window_cv audit   # 15 项未来篡改测试（特征未改动，复核）
     python -m btc_model.short_window_cv eval    # 全部变体比较 → results/short_window_cv.md
 
@@ -70,7 +70,8 @@ def multi_horizon_target(target: np.ndarray) -> np.ndarray:
     return MH_W[0] * T + MH_W[1] * r2 + MH_W[2] * r4
 
 
-def train_mh():
+def train_mh(include_test: bool = False):
+    """include_test：同时训练测试折（第 24 折，训练截至测试期开始前 1 小时）。"""
     P.prepare_data()
     d, sets = P.build_features()
     ts = d.Timestamp
@@ -80,7 +81,7 @@ def train_mh():
     lab = (d.Target.notna() & ~d.is_test).values & np.isfinite(ymh)
     MH_DIR.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
-    for k in range(FC.N_FOLDS):
+    for k in range(FC.N_FOLDS + (1 if include_test else 0)):
         path = MH_DIR / f"fold_{k:02d}.parquet"
         if path.exists():
             continue
@@ -88,7 +89,7 @@ def train_mh():
         tr = lab & (ts < vs - FC.EMBARGO).values
         # 标签窗口检查：训练行 t 用到 T_{t..t+3}，最后一个训练行 + 4 根必须早于验证起点
         assert ts[np.where(tr)[0].max()] + pd.Timedelta("60min") < vs
-        va = ((ts >= vs) & (ts < vs + pd.Timedelta(days=FC.FOLD_DAYS))).values
+        va = d.is_test.values if k == FC.N_FOLDS else ((ts >= vs) & (ts < vs + pd.Timedelta(days=FC.FOLD_DAYS))).values
         w = FC.time_weights(ts[tr], vs)
         rows = []
         for name in A3:
@@ -229,7 +230,7 @@ if __name__ == "__main__":
         P.prepare_data()
         P.train_folds(*P.build_features())
     elif cmd == "mh":
-        train_mh()
+        train_mh(include_test="--test" in sys.argv)
     elif cmd == "audit":
         P.prepare_data()
         a = P.leakage_audit(*P.build_features())
