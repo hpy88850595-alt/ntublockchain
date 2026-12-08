@@ -18,7 +18,7 @@ Modelling code, results and submission for the Kaggle course competition *SC6117
 | `notebook.html` | HTML export of the notebook (all outputs included) |
 | `submission.csv` | Final predictions (2,881 rows, `Timestamp,Prediction`, no NaN / Inf) |
 | `model.pkl` | All test-fold models (3 models x 3 seeds), HMM parameters, normalisation constants, sigma scaling and weekend weights |
-| `README.pdf` | This document plus the definition of all 156 features (built by `python btc_model/make_submission_zip.py`, which also packs `<Matric>.zip`) |
+| `README.pdf` | Short (4-page) summary: approach, features usage, model usage, CV results (source `docs/README_submission.md`; built by `python btc_model/make_submission_zip.py`, which also packs `<Matric>.zip`) |
 | [`results/final_cv_comparison.md`](results/final_cv_comparison.md) | Model-selection evidence: segment_A vs Row P vs a 50/50 blend on the same CV split |
 | [`results/segment_A_final_cv.md`](results/segment_A_final_cv.md) | segment_A on the 24 x 30-day validation folds, with the leakage audit |
 
@@ -56,7 +56,7 @@ OHLCV (train + test concatenated in time order) --> 156 causal features + sigma 
 | Exponential smoothing (ES) | 24 | EWM smoothing of 8 noisy single-bar features (half-lives 1 hour / 4 hours / 1 day) | Raises the signal-to-noise ratio of very noisy inputs |
 | Volatility-normalised (VN) | 14 | Multi-horizon returns, MA deviations and EMA crossovers divided by sigma x sqrt(w) | Makes trend features comparable across calm and volatile regimes |
 
-The definition, model usage and importance of every feature are listed in the appendix at the end of this document.
+The definition, model usage and importance of every feature are listed in [`docs/features_en.md`](docs/features_en.md).
 
 ## 5. Models
 

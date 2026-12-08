@@ -7,7 +7,7 @@ ZIP root (the 6 required files):
     notebook.html    HTML export of the notebook (jupyter nbconvert)
     submission.csv   predictions (Timestamp, Prediction; 2,881 rows)
     model.pkl        trained models and post-processing parameters
-    README.pdf       documentation: README.md + definition of all 156 features (docs/features_en.md)
+    README.pdf       short documentation (docs/README_submission.md): approach, features usage, model usage
     leaderboard.png  Kaggle leaderboard screenshot (provided by the student, --leaderboard)
 Also included, so the notebook can be re-run: btc_model/, gemini_idea/ (leakage tests and alternative pipeline),
 results/ (locked configurations and result tables), docs/, notebooks/, requirements.txt, train.csv.zip, test.csv,
@@ -23,7 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CHROME = os.environ.get("CHROME", "/opt/pw-browsers/chromium")
-FACTOR_DOC = ROOT / "docs" / "features_en.md"   # python btc_model/factor_doc.py --en
+PDF_SOURCE = ROOT / "docs" / "README_submission.md"   # full feature list: docs/features_en.md
 
 REQUIRED = ["notebook.ipynb", "notebook.html", "submission.csv", "model.pkl", "README.pdf"]
 SUPPORT = ["README.md", "requirements.txt", "train.csv.zip", "test.csv", "sample_submission.csv", ".gitignore",
@@ -31,7 +31,7 @@ SUPPORT = ["README.md", "requirements.txt", "train.csv.zip", "test.csv", "sample
 EXCLUDE_DIRS = {"__pycache__", "step1", ".ipynb_checkpoints", "catboost_info"}
 
 CSS = """
-body { font-family: "WenQuanYi Zen Hei", "Noto Sans CJK SC", sans-serif; font-size: 10.5pt; line-height: 1.5;
+body { font-family: "DejaVu Sans", sans-serif; font-size: 9.5pt; line-height: 1.4;
        color: #222; max-width: 100%; margin: 0; }
 h1 { font-size: 18pt; border-bottom: 2px solid #333; padding-bottom: 4px; }
 h2 { font-size: 14pt; border-bottom: 1px solid #aaa; padding-bottom: 2px; margin-top: 1.4em; }
@@ -44,14 +44,13 @@ code { font-family: "DejaVu Sans Mono", monospace; font-size: 8.5pt; background:
 pre { background: #f4f4f4; padding: 6px 8px; font-size: 8pt; white-space: pre-wrap; page-break-inside: avoid; }
 pre code { background: none; }
 a { color: #1a5fb4; text-decoration: none; }
-@page { size: A4; margin: 16mm 14mm; }
+@page { size: A4; margin: 14mm 14mm; }
 """
 
 
 def readme_markdown():
-    """README.md + appendix with the definition of all 156 features (Features Usage)."""
-    appendix = FACTOR_DOC.read_text(encoding="utf-8")
-    return ROOT.joinpath("README.md").read_text(encoding="utf-8").rstrip() + "\n\n" + appendix
+    """Short submission README (Approach Summary, Features Usage, Model Usage)."""
+    return PDF_SOURCE.read_text(encoding="utf-8")
 
 
 def build_pdf():
