@@ -82,6 +82,14 @@ The post-processing configuration was selected on validation folds during develo
 
 - **Freshness-aligned walk-forward validation**: the 720 days before the test period are split into 24 folds of 30 days; each fold's models are trained only on data up to 1 hour before the fold starts (matching "train up to the test start, predict 30 days").
 - **Selection vs confirmation**: every design choice was made on folds 0-17 only (weekend weights on folds 6-17) by "mean - std of fold Pearson"; folds 18-23 are reported only.
+- **Why stability over the highest average**: several variants had a higher mean on the selection folds than the final configuration, but they owed it to a few very strong folds and had a larger spread. Every choice was therefore ranked by *mean - std* of fold Pearson instead of the mean: the 30-day test period is a single draw, and a stable model is more likely to stay positive in an unknown regime than one that wins on average through a few strong folds. Example from the post-processing step (`results/postproc.md`):
+
+  | Variant | Folds 0-17 mean | Std | Mean - std | Folds 18-23 mean | Positive folds 18-23 |
+  |---|---|---|---|---|---|
+  | no volatility cap | **+0.0623** | 0.0281 | +0.0342 | +0.0254 | 4/6 |
+  | **cap at 2 x 30-day median (adopted)** | +0.0590 | 0.0229 | **+0.0361** | **+0.0267** | **5/6** |
+
+  On the six later confirmation folds, which were never used for any choice, the capped version also did better. This is consistent with the market regime shifting in the most recent months, and with the recency weighting used in training (half-life 365 days).
 
 ## 8. Leakage audit (`notebook.ipynb`, section 2)
 
