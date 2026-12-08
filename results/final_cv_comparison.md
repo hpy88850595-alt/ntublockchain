@@ -1,34 +1,34 @@
-# 最终 CV 对比：Row P vs segment_A（同一套 5 折 purged + embargoed 切分）
+# Final CV comparison: Row P vs segment_A (same 5-fold purged + embargoed split)
 
-验证块：2025-07-23 → 2026-10-16，每折 90 天，purge 1 + embargo 96 根；只使用训练期标签，不读取 test.csv 的收盘价，不计算任何测试期分数。
+Validation blocks: 2025-07-23 -> 2026-10-16, 90 days per fold, purge 1 + embargo 96 bars; training-period labels only (test.csv closes are never read and no test-period score is computed).
 
-## F0–F4
+## F0-F4
 
-| 方案 | F0 | F1 | F2 | F3 | F4 | 均值 | 标准差 | 均值−标准差 | 拼接 ρ |
+| Pipeline | F0 | F1 | F2 | F3 | F4 | Mean | Std | Mean - std | Pooled rho |
 |---|---|---|---|---|---|---|---|---|---|
 | Row P | +0.0476 | +0.0241 | +0.0435 | +0.0213 | +0.0203 | +0.0313 | 0.0117 | +0.0196 | +0.0334 |
 | segment_A | +0.0783 | +0.0334 | +0.0631 | +0.0243 | +0.0431 | +0.0484 | 0.0197 | +0.0287 | +0.0471 |
-| 50/50 标准化融合（Row P + segment_A） | +0.0703 | +0.0328 | +0.0584 | +0.0255 | +0.0325 | +0.0439 | 0.0173 | +0.0266 | +0.0437 |
+| 50/50 standardised blend (Row P + segment_A) | +0.0703 | +0.0328 | +0.0584 | +0.0255 | +0.0325 | +0.0439 | 0.0173 | +0.0266 | +0.0437 |
 
-## F1–F4（每折的融合 / 后处理选择只用更早折，完全 walk-forward）
+## F1-F4 (each fold's blending / post-processing choices use earlier folds only: fully walk-forward)
 
-| 方案 | 均值 | 标准差 | 均值−标准差 | 拼接 ρ |
+| Pipeline | Mean | Std | Mean - std | Pooled rho |
 |---|---|---|---|---|
 | Row P | +0.0273 | 0.0095 | +0.0178 | +0.0313 |
 | segment_A | +0.0409 | 0.0144 | +0.0265 | +0.0447 |
-| 50/50 标准化融合（Row P + segment_A） | +0.0373 | 0.0125 | +0.0248 | +0.0395 |
+| 50/50 standardised blend (Row P + segment_A) | +0.0373 | 0.0125 | +0.0248 | +0.0395 |
 
-## 说明
+## Notes
 
-- **Row P**：`gemini_idea` 管线（SEED = 42）。F1–F4 为 walk-forward 融合；F0 没有更早的折，使用先验权重、p = 1、不截顶、z 模式截断。
-- **segment_A**：main 分支 `btc_model/` 的 A3 模型（lgb_esvn / cat_full / cat_esvn，各 3 种子）按 Row P 的切分重训；后处理为原选中配置（Parkinson σ 截顶 2×、σ³、周末权重 λ = 1，walk-forward），标准化改为因果版本（除以上一个验证块的标准差）。各折使用的周末权重：[{}, {0: 0.9705622781468014, 1: 1.306078248449194}, {0: 1.063351272473623, 1: 0.6836219289215424}, {0: 1.0032425801333074, 1: 0.9539129825008197}, {0: 0.995594977268457, 1: 1.029799058102641}]。
-- **50/50 融合**：两个方案的输出各自除以上一个验证块输出的标准差（F0 用自身）后等权平均。
-- 两个方案的设计都曾在与这些验证块重叠的时期上做过选择（Row P 的 6 轮消融；segment_A 的 24 × 30 天折），因此两者的分数都带有一定的选择偏差，并非严格的样本外估计。
+- **Row P**: the `gemini_idea` pipeline (SEED = 42). F1-F4 use walk-forward blending; F0 has no earlier fold and uses the prior weights, p = 1, no cap and z-mode clipping.
+- **segment_A**: the A3 model of `btc_model/` (lgb_esvn / cat_full / cat_esvn, 3 seeds each) retrained on Row P's split; post-processing is the originally selected configuration (Parkinson sigma capped at 2x, sigma^3, weekend weight lambda = 1, walk-forward) with causal normalisation (divide by the previous block's std). Weekend weights per fold: [{}, {0: 0.9705622781468014, 1: 1.306078248449194}, {0: 1.063351272473623, 1: 0.6836219289215424}, {0: 1.0032425801333074, 1: 0.9539129825008197}, {0: 0.995594977268457, 1: 1.029799058102641}].
+- **50/50 blend**: each pipeline's output is divided by the std of its output in the previous block (F0 uses its own), then averaged with equal weights.
+- Both designs were chosen on periods that overlap these blocks (Row P's 6 ablation rounds; segment_A's 24 x 30-day folds), so both scores carry some selection bias and are not strictly out-of-sample.
 
-## segment_A 防泄露审计
+## segment_A leakage audit
 
-- 未来篡改测试：15 项，mismatched_cols 全为 0：True；逐位一致：True；测试灵敏：True
-- 静态源码扫描（btc_model/features.py、es_vn.py）：features.py: 出现 .fit()（特征阶段不应拟合任何东西）；features.py: 出现 fillna（不允许任何填充，NaN 留给模型处理）
-- 确定性（同折同种子训练两次 lgb_esvn）：最大绝对差 8.3e-17（LightGBM 多线程求和顺序造成的浮点误差，≤ 1e-12，数值上可复现；segment_A 未开启 deterministic 模式）
-- 已修复：原 `es_vn.sigma()` / `postproc.sigma_table()` 的 `bfill()` 改为固定下限（只影响 2017 年预热期前 ~20 根，2018 年起的数值不变）；原 `postproc.fold_std_norm` 用整个窗口（含 test 全部 2,881 根）的预测标准差归一化，最终管线改用 `causal_fold_norm`（上一个窗口的标准差）。
-- 扫描仍报告的 `.fit()` 是 HMM 在 2018-01 → 2024-01 训练数据上的拟合（参数随后固定，早于所有验证期），`fillna(0.0)` 是 HMM 观测在预热期的常数填充，均不属于全局拟合 / 全局统计量填充。
+- Future-tampering tests: 15; all mismatched_cols == 0: True; bit-identical: True; test is sensitive: True
+- Static source scan (btc_model/features.py, es_vn.py): features.py: found .fit() (nothing should be fitted at the feature stage); features.py: found fillna (no filling allowed; NaN is left to the model)
+- Determinism (lgb_esvn trained twice on the same fold and seed): max abs difference 8.3e-17 (floating-point summation order of multi-threaded LightGBM; <= 1e-12, numerically reproducible)
+- Fixed: the `bfill()` in `es_vn.sigma()` / `postproc.sigma_table()` was replaced by a fixed floor (affects only ~20 warm-up bars in 2017; values from 2018 on are unchanged); `postproc.fold_std_norm` normalised by the std of the whole window (including all 2,881 test bars), so the final pipeline uses `causal_fold_norm` (std of the previous window) instead.
+- The `.fit()` still reported by the scan is the HMM fit on 2018-01 -> 2024-01 training data (parameters frozen afterwards, before every validation period); `fillna(0.0)` is a constant fill of the HMM inputs during warm-up. Neither is a global fit or a global-statistic fill.

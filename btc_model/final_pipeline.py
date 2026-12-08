@@ -1,23 +1,30 @@
 """
-最终方案 segment_A —— 端到端流水线（从零开始，只依赖 train.csv.zip / test.csv / sample_submission.csv）
-====================================================================================================
+Final model segment_A (A3) -- end-to-end pipeline, from scratch
+===============================================================
+Inputs: train.csv.zip (or train.csv), test.csv, sample_submission.csv only.
 
-    python -m btc_model.final_pipeline          # 全部步骤（4 核约 1 小时）
+    python -m btc_model.final_pipeline          # all steps (about 1 hour on 4 CPU cores)
 
-步骤（notebook.ipynb 逐步调用同样的函数）：
+Steps (notebook.ipynb calls the same functions one by one):
 
-1. ``prepare_data``      解压 train.csv.zip → data/train.csv
-2. ``build_features``    156 个因果因子（base 87 + MTF 27 + HMM 4 + ES/VN 38）与 σ；HMM 只用 2018-01 → 2024-01 拟合
-3. ``leakage_audit``     源码静态扫描 + 15 项未来篡改测试（5 个时点 × NaN / 随机噪声 / 截断）+ 确定性检查
-4. ``train_folds``       24 个 30 天验证折 + 测试折（第 24 折），每折训练截至该折开始前 1 小时；
-                         A3 模型 lgb_esvn / cat_full / cat_esvn，各 3 个种子（0、1、2），样本时间衰减半衰期 365 天
-5. ``postprocess``       锁定配置（results/postproc_selected.json、results/segment_selected.json）：
-                         各模型 z 预测 → 因果标准化（除以上一个窗口的标准差）→ 等权平均 → 再因果标准化
-                         → × min(Parkinson σ, 2 × 过去 30 天中位数)^3 → × 周末权重（walk-forward，λ = 1，
-                         第 k 折只用第 0..k−1 折估计，前 6 折为 1；测试折用全部 24 折）
-6. ``write_deliverables`` submission.csv（2,881 行，校验）与 model.pkl（测试折模型、标准化常数、权重、配置）
+1. ``prepare_data``       unzip train.csv.zip -> data/train.csv
+2. ``build_features``     156 causal features (base 87 + MTF 27 + HMM 4 + ES/VN 38) and sigma;
+                          the HMM is fitted on 2018-01 -> 2024-01 only
+3. ``leakage_audit``      static source scan + 15 future-tampering tests (5 cut points x NaN / noise / truncate)
+                          + determinism check
+4. ``train_folds``        24 validation folds of 30 days + the test fold (fold 24); each fold trains on data up to
+                          1 hour before the fold starts; A3 = lgb_esvn / cat_full / cat_esvn, 3 seeds each (0, 1, 2),
+                          sample weights decay with age (half-life 365 days)
+5. ``postprocess``        locked configuration (results/postproc_selected.json, results/segment_selected.json):
+                          per-model z predictions -> causal normalisation (divide by the previous window's std)
+                          -> equal-weight mean -> causal normalisation again
+                          -> x min(Parkinson sigma, 2 x trailing 30-day median)^3 -> x weekend weight
+                          (walk-forward, lambda = 1: fold k uses folds 0..k-1 only, weight 1 for the first 6 folds;
+                          the test fold uses all 24 folds)
+6. ``write_deliverables`` submission.csv (2,881 rows, validated) and model.pkl (test-fold models, normalisation
+                          constants, weights, configuration)
 
-只使用训练期标签；不读取 test.csv 的收盘价来计算任何测试期收益或分数。
+Only training-period labels are used; test.csv closes are never used to compute any test-period return or score.
 """
 from __future__ import annotations
 
@@ -34,7 +41,7 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-os.chdir(ROOT)                                     # btc_model 的脚本使用相对路径
+os.chdir(ROOT)                                     # btc_model scripts use paths relative to the repo root
 
 from btc_model import fresh_cv as FC              # noqa: E402
 from btc_model.es_vn import es_vn_features, sigma as seg_sigma  # noqa: E402
@@ -43,18 +50,19 @@ from btc_model.postproc import causal_fold_norm, fold_corr, sigma_table  # noqa:
 
 A3 = ["lgb_esvn", "cat_full", "cat_esvn"]
 SEEDS = 3
-MIN_HIST = 6                                       # 周末权重：至少 6 个历史折
-SEL, CONF = range(6, 18), range(18, 24)            # 原设计的选择 / 确认折
+MIN_HIST = 6                                       # weekend weights need at least 6 past folds
+SEL, CONF = range(6, 18), range(18, 24)            # selection folds / confirmation folds
 FOLD_DIR = ROOT / "outputs" / "segment_A"
 SUBMISSION = ROOT / "submission.csv"
 MODEL_PKL = ROOT / "model.pkl"
 CFG = json.load(open(ROOT / "results" / "postproc_selected.json"))
 SEG = json.load(open(ROOT / "results" / "segment_selected.json"))
+FINAL = "final (+ weekend weights)"
 
 
 # ---------------------------------------------------------------------------
 def prepare_data():
-    """准备 data/train.csv：优先解压 train.csv.zip；若只有根目录下的 train.csv（如 Kaggle 原始下载），直接复制。"""
+    """Prepare data/train.csv: unzip train.csv.zip, or copy a plain train.csv from the repo root (Kaggle download)."""
     if not (ROOT / "data" / "train.csv").exists():
         (ROOT / "data").mkdir(exist_ok=True)
         if (ROOT / "train.csv.zip").exists():
@@ -63,24 +71,24 @@ def prepare_data():
         else:
             import shutil
             shutil.copy(ROOT / "train.csv", ROOT / "data" / "train.csv")
-    print("data/train.csv 就绪")
+    print("data/train.csv ready")
 
 
 def build_features():
-    """156 个因子 + σ（缓存到 outputs/features_esvn.parquet）。"""
+    """156 features + sigma (cached in outputs/features_esvn.parquet)."""
     d = FC.load()
     meta = {"Timestamp", "Target", "is_test", "sigma"}
     cols = [c for c in d.columns if c not in meta]
     assert len(cols) == 156, len(cols)
     sets = FC.feature_sets(cols)
-    print(f"特征表 {d.shape}，训练行 {int((~d.is_test).sum()):,}，测试行 {int(d.is_test.sum()):,}")
+    print(f"feature table {d.shape}; train rows {int((~d.is_test).sum()):,}; test rows {int(d.is_test.sum()):,}")
     return d, sets
 
 
 def leakage_audit(d, sets):
     from gemini_idea.leakage import future_tamper_test, static_scan
     issues = static_scan([ROOT / "btc_model" / "features.py", ROOT / "btc_model" / "es_vn.py"])
-    print("静态扫描：", issues or "无")
+    print("static scan:", issues or "no issues")
     raw = load_ohlcv("data/train.csv", "test.csv")
     params = fit_hmm(raw[raw.Timestamp >= "2017-01-01"].reset_index(drop=True), fit_end=FC.HMM_FIT_END)
 
@@ -91,11 +99,11 @@ def leakage_audit(d, sets):
                          seg_sigma(x).rename("sigma")], axis=1).astype("float64")
         return out, list(out.columns)
 
-    t0 = int(raw.Target.notna().sum())             # 第一根测试 K 线的行号
+    t0 = int(raw.Target.notna().sum())             # row index of the first test bar
     cuts = sorted({t0 - 1, t0, t0 + 700, t0 + 1440, len(raw) - 50})
     tamper = future_tamper_test(raw.drop(columns=["Target"]), cuts, builder=builder)
 
-    # 确定性：同一份数据、同一种子训练两次 lgb_esvn（单种子），比较预测
+    # determinism: train lgb_esvn twice (one seed) on the same data and compare predictions
     ts = d.Timestamp
     vs = FC.fold_start(23)
     tr = (d.Target.notna() & ~d.is_test & (ts < vs - FC.EMBARGO)).values
@@ -105,12 +113,12 @@ def leakage_audit(d, sets):
     w = FC.time_weights(ts[tr], vs)
     p1, p2 = (FC.fit_predict("lgb", X[tr], y, w, [X[va]], dict(iters=200, seeds=1))[0] for _ in range(2))
     diff = float(np.abs(p1 - p2).max())
-    print(f"确定性：两次训练最大绝对差 {diff:.1e}（≤ 1e-12：{diff <= 1e-12}）")
+    print(f"determinism: max abs difference between two runs {diff:.1e} (<= 1e-12: {diff <= 1e-12})")
     return dict(static=issues, tamper=tamper, max_diff=diff)
 
 
 def train_folds(d, sets):
-    """A3 × 3 种子，第 0–24 折；第 24 折（测试）的模型保存到 outputs/segment_A/test_models.pkl。"""
+    """A3 x 3 seeds on folds 0-24; the fold-24 (test) models are saved to outputs/segment_A/test_models.pkl."""
     FOLD_DIR.mkdir(parents=True, exist_ok=True)
     spec = {m: (FC.MODELS[m][0], FC.MODELS[m][1], FC.MODELS[m][2], dict(FC.MODELS[m][3], seeds=SEEDS)) for m in A3}
     t0 = time.time()
@@ -123,7 +131,7 @@ def train_folds(d, sets):
         R[R.age == 0].to_parquet(path)
         if keep is not None:
             joblib.dump(keep, FOLD_DIR / "test_models.pkl")
-        print(f"  fold {k} 完成，累计 {time.time() - t0:.0f}s", flush=True)
+        print(f"  fold {k} done, {time.time() - t0:.0f}s elapsed", flush=True)
 
 
 def postprocess():
@@ -133,10 +141,10 @@ def postprocess():
     W = W.sort_values(["fold", "Timestamp"]).reset_index(drop=True)
     W = W.merge(sigma_table(), on="Timestamp", how="left")
     f = W.fold.values
-    y = W.y.fillna(0).values                       # 测试折没有标签（不参与任何计算）
+    y = W.y.fillna(0).values                       # the test fold has no labels (never used in any calculation)
     assert CFG["combo"] == "A3" and CFG["h"] == 0 and CFG["clip"] is None
 
-    norm_sd = {}                                    # 测试折使用的标准化常数（来自第 23 折）
+    norm_sd = {}                                    # normalisation constants used by the test fold (from fold 23)
     for m in A3:
         norm_sd[m] = float(W.loc[f == FC.N_FOLDS - 1, m].std())
         W[m] = causal_fold_norm(W[m].values, f)
@@ -163,8 +171,8 @@ def postprocess():
         final[rows] = x[rows] * np.where(wk[rows], ww[True], ww[False])
         weights[k] = ww
 
-    rho = pd.DataFrame({"z 空间": fold_corr(z, y, f)[:24], "× σ^p": fold_corr(x, y, f)[:24],
-                        "最终（+周末权重）": fold_corr(final, y, f)[:24]})
+    rho = pd.DataFrame({"z-space (equal-weight blend)": fold_corr(z, y, f)[:24], "x sigma^p": fold_corr(x, y, f)[:24],
+                        FINAL: fold_corr(final, y, f)[:24]})
     return dict(W=W, f=f, final=final, rho=rho, weights=weights, norm_sd=norm_sd)
 
 
@@ -173,24 +181,27 @@ def cv_report(res, audit=None) -> str:
     summ = lambda s: dict(sel_mean=s[list(SEL)].mean(), sel_std=s[list(SEL)].std(ddof=0),
                           sel_mms=s[list(SEL)].mean() - s[list(SEL)].std(ddof=0),
                           conf_mean=s[list(CONF)].mean(), all_mean=s.mean(), n_pos=int((s > 0).sum()))
-    L = ["# segment_A（最终方案）—— 24 × 30 天新鲜度对齐验证", "",
-         "每折训练截至该折开始前 1 小时；第 6–17 折为原设计的选择集，第 18–23 折为确认集。", "",
-         "| 阶段 | 第 6–17 折均值 | 标准差 | 均值−标准差 | 第 18–23 折均值 | 全 24 折均值 | 正折 |", "|---|---|---|---|---|---|---|"]
+    L = ["# segment_A (final model) -- 24 x 30-day freshness-aligned validation", "",
+         "Each fold trains on data up to 1 hour before the fold starts; folds 6-17 are the selection set, "
+         "folds 18-23 the confirmation set.", "",
+         "| Stage | Folds 6-17 mean | Std | Mean - std | Folds 18-23 mean | All 24 folds mean | Positive folds |",
+         "|---|---|---|---|---|---|---|"]
     for name in rho.columns:
         s = summ(rho[name])
         L.append(f"| {name} | {s['sel_mean']:+.4f} | {s['sel_std']:.4f} | {s['sel_mms']:+.4f} | "
                  f"{s['conf_mean']:+.4f} | {s['all_mean']:+.4f} | {s['n_pos']}/24 |")
-    L += ["", "逐折（最终）：" + "，".join(f"F{k} {v:+.4f}" for k, v in rho["最终（+周末权重）"].items()), "",
-          f"测试折周末权重：周末 ×{res['weights'][FC.N_FOLDS][True]:.3f}，工作日 ×{res['weights'][FC.N_FOLDS][False]:.3f}",
-          "", "与 Row P 在同一套 5 × 90 天切分上的对比见 `results/final_cv_comparison.md`。", ""]
+    L += ["", "Per fold (final): " + ", ".join(f"F{k} {v:+.4f}" for k, v in rho[FINAL].items()), "",
+          f"Weekend weights used for the test fold: weekend x{res['weights'][FC.N_FOLDS][True]:.3f}, "
+          f"weekday x{res['weights'][FC.N_FOLDS][False]:.3f}",
+          "", "The comparison with Row P on the same 5 x 90-day split is in `results/final_cv_comparison.md`.", ""]
     if audit is not None:
         t = audit["tamper"]
-        L += ["## 防泄露审计", "",
-              f"- 未来篡改测试 {len(t)} 项：mismatched_cols 全为 0 = {bool((t.mismatched_cols == 0).all())}，"
-              f"逐位一致 = {bool(t.identical.all())}，测试灵敏 = {bool(t.sensitive.all())}",
-              f"- 静态扫描：{'；'.join(audit['static']) or '无'}（`.fit()` 为 HMM 在 2024-01 前训练数据上的拟合，"
-              "`fillna(0.0)` 为 HMM 观测预热期的常数填充）",
-              f"- 确定性：两次训练最大绝对差 {audit['max_diff']:.1e}", ""]
+        L += ["## Leakage audit", "",
+              f"- Future-tampering tests ({len(t)}): all mismatched_cols == 0 = {bool((t.mismatched_cols == 0).all())}, "
+              f"bit-identical = {bool(t.identical.all())}, test is sensitive = {bool(t.sensitive.all())}",
+              f"- Static scan: {'; '.join(audit['static']) or 'no issues'} (`.fit()` is the HMM fit on training data "
+              "before 2024-01; `fillna(0.0)` is a constant fill of the HMM inputs during warm-up)",
+              f"- Determinism: max abs difference between two training runs {audit['max_diff']:.1e}", ""]
     (ROOT / "results" / "segment_A_final_cv.md").write_text("\n".join(L), encoding="utf-8")
     return "\n".join(L)
 
@@ -198,11 +209,11 @@ def cv_report(res, audit=None) -> str:
 def write_deliverables(res, d):
     W, f, final = res["W"], res["f"], res["final"]
     t = f == FC.N_FOLDS
-    scale = 5e-4 / float(final[f == FC.N_FOLDS - 1].std())   # 因果缩放：用第 23 折输出的标准差（不影响 Pearson）
+    scale = 5e-4 / float(final[f == FC.N_FOLDS - 1].std())   # causal scale from fold 23 (does not affect Pearson)
     pred = final[t] * scale
     sample = pd.read_csv(ROOT / "sample_submission.csv")
-    assert t.sum() == len(sample) == 2881, "行数不是 2,881"
-    assert (pd.to_datetime(sample.Timestamp).values == W.Timestamp[t].values).all(), "时间戳与 sample 不一致"
+    assert t.sum() == len(sample) == 2881, "row count is not 2,881"
+    assert (pd.to_datetime(sample.Timestamp).values == W.Timestamp[t].values).all(), "timestamps differ from sample_submission.csv"
     sub = pd.DataFrame({"Timestamp": sample.Timestamp, "Prediction": pred})
     assert list(sub.columns) == list(sample.columns)
     assert np.isfinite(sub.Prediction).all() and sub.Prediction.std() > 0
@@ -222,7 +233,7 @@ def write_deliverables(res, d):
                    seeds=list(range(SEEDS))),
     )
     joblib.dump(bundle, MODEL_PKL, compress=3)
-    print(f"submission.csv：{sub.shape}，std={sub.Prediction.std():.3e}；model.pkl：{MODEL_PKL.stat().st_size / 2**20:.1f} MB")
+    print(f"submission.csv: {sub.shape}, std={sub.Prediction.std():.3e}; model.pkl: {MODEL_PKL.stat().st_size / 2**20:.1f} MB")
     return sub
 
 

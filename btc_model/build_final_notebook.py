@@ -1,7 +1,7 @@
-"""生成（并可执行）仓库根目录的 notebook.ipynb —— 从零端到端复现最终方案 segment_A。
+"""Build (and optionally execute) notebook.ipynb at the repo root -- end-to-end reproduction of the final model segment_A (A3).
 
-    python btc_model/build_final_notebook.py             # 只生成
-    python btc_model/build_final_notebook.py --execute   # 生成并执行（4 核约 1 小时），保存带输出的版本
+    python btc_model/build_final_notebook.py             # build only
+    python btc_model/build_final_notebook.py --execute   # build and execute (about 1 hour on 4 cores), save with outputs
 """
 import argparse
 from pathlib import Path
@@ -15,30 +15,34 @@ md = lambda s: cells.append(nbf.v4.new_markdown_cell(s.strip()))
 code = lambda s: cells.append(nbf.v4.new_code_cell(s.strip()))
 
 md(r"""
-# BTC 15 分钟对数收益预测 —— 最终方案 segment_A（端到端复现）
+# BTC 15-minute log-return forecasting -- final model segment_A (A3), end to end
 
-**任务**：预测 $Target_t = \ln(Close_{t+1}/Close_t)$，指标为 Pearson ρ；test 共 2,881 根 15 分钟 K 线。
+**Task**: predict $Target_t = \ln(Close_{t+1}/Close_t)$ for each of the 2,881 15-minute bars in `test.csv`; the metric is the Pearson correlation $\rho$.
 
-本 notebook **从零开始**运行整条管线，只使用仓库中的 `train.csv.zip`、`test.csv`、`sample_submission.csv`，生成 `submission.csv` 与 `model.pkl`。所有步骤的实现在 `btc_model/final_pipeline.py`。
+This notebook runs the whole pipeline **from scratch**. Its only inputs are `train.csv.zip` (or a plain `train.csv`), `test.csv` and `sample_submission.csv`; it writes `submission.csv` and `model.pkl`. Every step is implemented in `btc_model/final_pipeline.py` (feature code in `btc_model/features.py` and `btc_model/es_vn.py`, model training in `btc_model/fresh_cv.py`).
 
 ```
-OHLCV（train + test 按时间拼接）──► 156 个因果因子 + σ ──► 防泄露审计（源码扫描 + 15 项未来篡改测试）
-  ──► 24 个 30 天验证折 + 测试折，每折训练截至折开始前 1 小时
-  ──► A3：lgb_esvn · cat_full · cat_esvn（各 3 个种子）──► z 空间预测
-  ──► 因果标准化（除以上一个窗口的标准差）──► 等权融合 ──► × min(Parkinson σ, 2×30 天中位数)³ ──► × 周末权重（walk-forward）
-  ──► submission.csv（2,881 行）+ model.pkl
+OHLCV (train + test concatenated in time order) --> 156 causal features + sigma --> leakage audit (source scan + 15 future-tampering tests)
+  --> 24 validation folds of 30 days + the test fold; each fold trains on data up to 1 hour before it starts
+  --> A3: lgb_esvn, cat_full, cat_esvn (3 seeds each) --> predictions in z-space (return / sigma)
+  --> causal normalisation (divide by the previous window's std) --> equal-weight blend
+  --> x min(Parkinson sigma, 2 x 30-day median)^3 --> x weekend weight (walk-forward)
+  --> submission.csv (2,881 rows) + model.pkl
 ```
 
-**为什么是 segment_A**：在与备选方案 Row P（`gemini_idea/`）完全相同的 5 折 purged + embargoed 切分（2025-07-23 → 2026-10-16，每折 90 天，purge 1 + embargo 96）上，segment_A 的均值−标准差 +0.0287、拼接 ρ +0.0471，高于 Row P（+0.0196 / +0.0334）和两者 50/50 融合（+0.0266 / +0.0437）。选择只依据训练期 CV（见文末表格）。
+**Why segment_A**: on the same 5-fold purged + embargoed split as the alternative pipeline Row P (`gemini_idea/`) (2025-07-23 -> 2026-10-16, 90 days per fold, purge 1 + embargo 96 bars), segment_A scores mean - std +0.0287 and pooled $\rho$ +0.0471, ahead of Row P (+0.0196 / +0.0334) and of a 50/50 blend of the two (+0.0266 / +0.0437). The choice uses training-period cross-validation only (table at the end).
 
-运行时间：4 核 CPU 约 1 小时（训练 25 折 × 3 模型 × 3 种子占绝大部分）。
+**Leakage rules**: features at time $t$ use only bars at $t$ or earlier (backward-looking `rolling` / `ewm` / positive `shift` only; no `shift(-k)`, `center=True`, `bfill`, global scalers or external data). `test.csv` is used only for its OHLCV inputs, never to compute test-period returns or scores.
+
+Run time: about 1 hour on 4 CPU cores (most of it is training 25 folds x 3 models x 3 seeds).
 """)
 
 code(r"""
 import os, sys, time, random
 sys.path.insert(0, os.path.abspath("."))
 import numpy as np, pandas as pd, joblib
-random.seed(42); np.random.seed(42)                # 模型种子在 btc_model/fresh_cv.py 中固定为 0、1、2
+SEED = 42
+random.seed(SEED); np.random.seed(SEED)            # model seeds are fixed to 0, 1, 2 in btc_model/fresh_cv.py
 import btc_model.final_pipeline as P
 from IPython.display import Markdown, display
 pd.set_option("display.width", 200)
@@ -48,17 +52,19 @@ T0 = time.time()
 """)
 
 md(r"""
-## 1. 数据与因子
+## 1. Data and features
 
-解压 `train.csv.zip`，与 `test.csv` 按时间拼接，计算 156 个因子（全部只用当前及之前的 K 线）：
+Unzip `train.csv.zip`, concatenate it with `test.csv` in time order (so the first test bars have a full look-back window), and compute 156 features. Every feature uses only the current bar and earlier bars.
 
-| 类别 | 数量 | 内容 |
+| Family | Count | Content and rationale |
 |---|---|---|
-| 基础因子 | 87 | 多期收益与滞后收益、已实现 / Parkinson 波动率、K 线形态、成交量与 Amihud 流动性、均线偏离、EMA/MACD、RSI、布林带、高低点距离、自相关 / 偏度 / 峰度、时间编码 |
-| 多周期 MTF | 27 | 1h / 4h / 1d 已完成 K 线的收益、波动率、RSI、振幅、成交量 |
-| HMM 状态 | 4 | 3 状态高斯 HMM 的因果前向滤波概率（只用 2018-01 → 2024-01 拟合，早于所有验证期） |
-| 指数平滑 ES | 24 | 8 个噪声较大的单根因子做 EWM 平滑（半衰期 1 小时 / 4 小时 / 1 天） |
-| 波动率归一 VN | 14 | 多周期收益、均线偏离、EMA 交叉除以 σ·√w |
+| Base | 87 | Multi-horizon and lagged returns (momentum / short-term reversal), realised and Parkinson volatility (volatility clustering), candle shape (close position, shadows, body: intrabar order flow), volume and Amihud illiquidity, moving-average deviation, EMA/MACD, RSI, Bollinger bands, distance to recent highs/lows, autocorrelation / skewness / kurtosis, calendar encodings |
+| Multi-timeframe (MTF) | 27 | Returns, volatility, RSI, range and volume of *completed* 1h / 4h / 1d bars: slower context the 15-minute bars cannot see |
+| HMM regime | 4 | Causal forward-filtered probabilities of a 3-state Gaussian HMM (fitted on 2018-01 -> 2024-01 only, before every validation period): low / medium / high volatility regime |
+| Exponential smoothing (ES) | 24 | EWM smoothing of 8 noisy single-bar features (half-lives 1 hour / 4 hours / 1 day) to raise their signal-to-noise ratio |
+| Volatility-normalised (VN) | 14 | Multi-horizon returns, MA deviations and EMA crossovers divided by sigma x sqrt(w), so they are comparable across calm and volatile regimes |
+
+The definition of every feature is listed in `README.pdf` (appendix).
 """)
 
 code(r"""
@@ -68,11 +74,11 @@ print({k: len(v) for k, v in sets.items()})
 """)
 
 md(r"""
-## 2. 防泄露审计
+## 2. Leakage audit
 
-- **源码静态扫描**：去掉注释与字符串后，禁止出现 `shift(-k)`、`diff(-k)`、`center=True`、`bfill`、全局缩放器等。仍会报告 `.fit()`（HMM 在 2024-01 前训练数据上的拟合，参数随后固定）和 `fillna(0.0)`（HMM 观测在预热期的常数填充），二者都不涉及未来信息。
-- **未来篡改测试**：在 5 个时点（train 最后一根、test 第一根、test 中段、test 后半起点、倒数第 50 根）把之后的 OHLCV 改成 NaN / 随机噪声 / 直接截断，重新计算全部因子，之前每一行每一列必须**逐位相等**。
-- **确定性**：同一份数据、同一种子训练两次，比较预测。
+- **Static source scan**: after stripping comments and strings, the feature code must not contain `shift(-k)`, `diff(-k)`, `center=True`, `bfill`, global scalers and similar patterns. The scan still reports `.fit()` (the HMM fit on training data before 2024-01, whose parameters are then frozen) and `fillna(0.0)` (a constant fill of the HMM inputs during warm-up); neither uses future information.
+- **Future-tampering test**: at 5 cut points (last train bar, first test bar, mid-test, start of the second half of test, 50th bar from the end), replace all later OHLCV with NaN / random noise / nothing (truncate), recompute every feature, and require every earlier row and column to be **bit-identical**.
+- **Determinism**: train the same model twice on the same data with the same seed and compare the predictions.
 """)
 
 code(r"""
@@ -80,35 +86,39 @@ audit = P.leakage_audit(d, sets)
 t = audit["tamper"]
 display(t)
 assert len(t) == 15 and (t.mismatched_cols == 0).all() and t.identical.all() and t.sensitive.all()
-assert "es_vn.py: 出现 bfill" not in audit["static"] and audit["max_diff"] <= 1e-12
-print("防泄露审计通过：15 项篡改测试 mismatched_cols == 0")
+assert "es_vn.py: found bfill" not in audit["static"] and audit["max_diff"] <= 1e-12
+print("Leakage audit passed: all 15 tampering tests have mismatched_cols == 0")
 """)
 
 md(r"""
-## 3. 训练：24 个 30 天验证折 + 测试折（约 1 小时）
+## 3. Training: 24 validation folds of 30 days + the test fold (about 1 hour)
 
-每折训练截至该折开始前 1 小时（与测试期一致：模型训练到测试开始、预测之后 30 天）。样本按时间衰减加权（半衰期 365 天）。
+The test period is 30 days and the final model is trained up to the start of the test period, so validation mimics this exactly: each 30-day fold trains on data up to 1 hour before the fold starts (freshness-aligned walk-forward validation). Training starts in 2018; samples are weighted by age (exponential decay, half-life 365 days) because recent market behaviour is more relevant.
 
-| 模型 | 算法 | 因子 | 目标 | 主要参数 | 种子 |
+| Model | Algorithm | Features | Target | Main hyperparameters | Seeds |
 |---|---|---|---|---|---|
-| `lgb_esvn` | LightGBM | 基础 + ES/VN = 125 | `Target/σ`（截到 ±10） | Huber, lr 0.03, 31 叶, 200 轮, min_data_in_leaf 500 | 0, 1, 2 |
-| `cat_full` | CatBoost | 基础 + MTF + HMM = 118 | 原始 `Target` | Huber, lr 0.05, 深度 6, 400 轮 | 0, 1, 2 |
-| `cat_esvn` | CatBoost | 全部 156 | `Target/σ` | 同上 | 0, 1, 2 |
+| `lgb_esvn` | LightGBM | base + ES/VN = 125 | `Target / sigma` (clipped to +-10) | Huber loss, lr 0.03, 31 leaves, 200 rounds, min_data_in_leaf 500, feature_fraction 0.7, bagging 0.7, L2 10 | 0, 1, 2 |
+| `cat_full` | CatBoost | base + MTF + HMM = 118 | raw `Target` | Huber loss, lr 0.05, depth 6, 400 rounds, L2 10 | 0, 1, 2 |
+| `cat_esvn` | CatBoost | all 156 | `Target / sigma` | same as `cat_full` | 0, 1, 2 |
+
+The targets are divided by their own standard deviation before training, so Huber delta = 1 means one standard deviation (robust to extreme returns). Gradient-boosted trees were chosen because they handle 156 heterogeneous, non-linearly interacting features without scaling; the three members differ in algorithm, feature set and target, which makes their errors less correlated.
 """)
 
 code(r"""
 P.train_folds(d, sets)
-print(f"训练完成，累计 {(time.time() - T0) / 60:.1f} 分钟")
+print(f"training done, {(time.time() - T0) / 60:.1f} minutes elapsed")
 """)
 
 md(r"""
-## 4. 后处理与验证结果
+## 4. Post-processing and validation results
 
-配置在原始开发中按第 0–17 折选定后锁定（`results/postproc_selected.json`、`results/segment_selected.json`），这里不再搜索：
+The configuration was selected on folds 0-17 during development and then locked (`results/postproc_selected.json`, `results/segment_selected.json`); nothing is searched here.
 
-1. 每个模型的 z 预测除以**上一个窗口**预测的标准差（因果；第一个窗口用自身）；三模型等权平均后再做一次同样的标准化；
-2. 乘 `min(Parkinson σ, 2 × 过去 30 天中位数)^3`——高波动时段可预测的绝对收益更大，截顶防止极端时段独占权重；
-3. 周末权重（walk-forward）：第 k 折只用第 0..k−1 折估计"周末 Pearson ÷ 整体 Pearson"，`w = clip(1 + (r − 1), 0.5, 2)`；前 6 折为 1，测试折用全部 24 折。
+1. Each model's z-prediction is divided by the standard deviation of its predictions in the **previous** window (causal; the first window uses its own). The three models are averaged with equal weights, then normalised the same way again.
+2. Multiply by `min(Parkinson sigma, 2 x trailing 30-day median)^3`. The absolute predictable return is larger in volatile periods, and Pearson rewards putting the prediction magnitude there; the cap stops a few extreme periods from taking all the weight.
+3. Weekend weight (walk-forward): fold k estimates "weekend Pearson / overall Pearson" from folds 0..k-1 only and uses `w = clip(1 + (r - 1), 0.5, 2)`; the first 6 folds use 1, the test fold uses all 24 folds.
+
+Folds 6-17 are the selection set and folds 18-23 the confirmation set (never used for any choice).
 """)
 
 code(r"""
@@ -118,7 +128,7 @@ display(Markdown(P.cv_report(res, audit)))
 
 code(r"""
 import matplotlib.pyplot as plt
-s = res["rho"]["最终（+周末权重）"]
+s = res["rho"][P.FINAL]
 colors = ["#9c9c9c"] * 6 + ["#257de0"] * 12 + ["#f47230"] * 6
 fig, ax = plt.subplots(figsize=(10, 3.4), dpi=110)
 ax.bar(s.index, s.values, color=colors, width=0.7)
@@ -128,28 +138,32 @@ ax.set_title("segment_A: per-fold Pearson (final pipeline)")
 plt.tight_layout(); plt.show()
 """)
 
-md("## 5. 交付物：submission.csv 与 model.pkl")
+md(r"""
+## 5. Deliverables: submission.csv and model.pkl
+
+The test-fold models (trained on all data up to the start of the test period) predict the 2,881 test bars; the same locked post-processing is applied. The predictions are rescaled by a constant taken from fold 23 (this does not change Pearson).
+""")
 
 code(r"""
 sub = P.write_deliverables(res, d)
 sample = pd.read_csv("sample_submission.csv")
 checks = {
-    "行数 = 2,881": len(sub) == 2881,
-    "列名与 sample 一致": list(sub.columns) == list(sample.columns),
-    "时间戳与 sample 一致": bool((sub.Timestamp == sample.Timestamp).all()),
-    "无 NaN / Inf": bool(np.isfinite(sub.Prediction).all()),
-    "标准差 > 0": bool(sub.Prediction.std() > 0),
+    "2,881 rows": len(sub) == 2881,
+    "columns match sample": list(sub.columns) == list(sample.columns),
+    "timestamps match sample": bool((sub.Timestamp == sample.Timestamp).all()),
+    "no NaN / Inf": bool(np.isfinite(sub.Prediction).all()),
+    "std > 0": bool(sub.Prediction.std() > 0),
 }
-display(pd.Series(checks, name="通过")); assert all(checks.values())
+display(pd.Series(checks, name="passed")); assert all(checks.values())
 bundle = joblib.load("model.pkl")
-print("model.pkl:", list(bundle), "| 测试折模型数:", {m: len(v["models"]) for m, v in bundle["models"].items()})
-print(f"总运行时间 {(time.time() - T0) / 60:.1f} 分钟")
+print("model.pkl:", list(bundle), "| test-fold models:", {m: len(v["models"]) for m, v in bundle["models"].items()})
+print(f"total run time {(time.time() - T0) / 60:.1f} minutes")
 """)
 
 md(r"""
-## 附：方案选择依据（同一套 5 × 90 天 purged + embargoed 切分）
+## Appendix: model selection (same 5 x 90-day purged + embargoed split)
 
-由 `python -m gemini_idea.compare_segment_a train && python -m gemini_idea.compare_segment_a eval` 生成（需要先运行 Row P 管线），只使用训练期标签。
+Generated by `python -m gemini_idea.compare_segment_a train && python -m gemini_idea.compare_segment_a eval` (requires running the Row P pipeline first); training-period labels only.
 """)
 code(r'display(Markdown(open("results/final_cv_comparison.md", encoding="utf-8").read()))')
 

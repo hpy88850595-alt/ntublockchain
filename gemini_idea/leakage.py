@@ -1,22 +1,22 @@
 """
-特征防泄露自检 (Leakage self-tests)
-===================================
+Leakage self-tests
+==================
 
-这里有四项检查，任何一项失败都会抛出 AssertionError：
+Four checks; any failure raises AssertionError:
 
-1. **静态源码扫描**：用 ``tokenize`` 去掉注释和字符串，只扫描真正的代码 token，
-   禁止出现 ``shift(-k)``、``diff(-k)``、``pct_change(-k)``、``center=True``、
-   ``bfill`` / ``backfill``、``StandardScaler``、``.fit(`` 等模式。
-2. **未来篡改测试**（核心）：在拼接表上选定若干行 k（位于 test 区间），
-   把 k 之后的所有 OHLCV
-     (a) 改成 NaN，
-     (b) 改成随机噪声（随机游走价格 + 随机成交量），
-     (c) 直接截断删掉，
-   然后重新计算特征。k 及之前每一行、每一列的特征值都必须与未篡改时
-   **逐位相等**（``np.array_equal``，包括 NaN 的位置）。
-   同时检查 k 之后的特征确实发生了变化，证明测试本身是灵敏的（不是空测试）。
-3. **切分检查**：train/test 时间不重叠，test 恰好 2,881 行，特征表行对齐。
-4. **非平稳列检查**：特征列中不含原始 Open/High/Low/Close/Volume。
+1. **Static source scan**: strip comments and strings with ``tokenize`` and scan only real code tokens for
+   ``shift(-k)``, ``diff(-k)``, ``pct_change(-k)``, ``center=True``, ``bfill`` / ``backfill``,
+   ``StandardScaler``, ``.fit(`` and similar patterns.
+2. **Future-tampering test** (the core check): pick several rows k (inside the test period) of the concatenated
+   table and replace every OHLCV value after k with
+     (a) NaN,
+     (b) random noise (random-walk prices + random volume), or
+     (c) nothing (truncate the table),
+   then recompute the features. Every feature in every row up to and including k must be **bit-identical** to the
+   untampered result (``np.array_equal``, NaN positions included). The test also checks that features after k do
+   change, which proves the test is sensitive (not vacuous).
+3. **Split check**: train/test do not overlap in time, test has exactly 2,881 rows, feature rows are aligned.
+4. **Non-stationary column check**: no raw Open/High/Low/Close/Volume among the features.
 """
 from __future__ import annotations
 
@@ -39,15 +39,15 @@ FORBIDDEN = {
     r"center\s*=\s*True": "rolling(center=True)",
     r"\bbfill\b": "bfill",
     r"\bbackfill\b": "backfill",
-    r"StandardScaler|MinMaxScaler|RobustScaler": "全局缩放器",
-    r"\.fit\(": ".fit()（特征阶段不应拟合任何东西）",
-    r"fillna\(": "fillna（不允许任何填充，NaN 留给模型处理）",
+    r"StandardScaler|MinMaxScaler|RobustScaler": "global scaler",
+    r"\.fit\(": ".fit() (nothing should be fitted at the feature stage)",
+    r"fillna\(": "fillna (no filling allowed; NaN is left to the model)",
 }
 FEATURE_SOURCES = ["features.py", "data.py"]
 
 
 def _code_only(src: str) -> str:
-    """去掉注释与字符串字面量，只保留代码 token。"""
+    """Drop comments and string literals; keep code tokens only."""
     out = []
     for tok in tokenize.generate_tokens(io.StringIO(src).readline):
         if tok.type in (tokenize.COMMENT, tokenize.STRING):
@@ -60,7 +60,7 @@ def _code_only(src: str) -> str:
 
 
 def static_scan(files: list[Path] | None = None) -> list[str]:
-    """files 默认为本包的 features.py / data.py；也可传入其他方案的特征源码做同样的审计。"""
+    """files defaults to this package's features.py / data.py; other pipelines' feature sources can be passed too."""
     here = Path(__file__).parent
     files = files or [here / fn for fn in FEATURE_SOURCES]
     issues = []
@@ -69,12 +69,12 @@ def static_scan(files: list[Path] | None = None) -> list[str]:
         code = _code_only(Path(path).read_text(encoding="utf-8"))
         for pat, label in FORBIDDEN.items():
             if label and re.search(pat, code, flags=re.M):
-                issues.append(f"{fn}: 出现 {label}")
+                issues.append(f"{fn}: found {label}")
     return issues
 
 
 def _perturb(df: pd.DataFrame, k: int, mode: str, rng: np.random.Generator) -> pd.DataFrame:
-    """把第 k 行之后（不含 k）的 OHLCV 篡改。"""
+    """Tamper with the OHLCV of every row after row k (row k itself is kept)."""
     d = df.copy()
     tail = d.index > k
     n = int(tail.sum())
@@ -83,7 +83,7 @@ def _perturb(df: pd.DataFrame, k: int, mode: str, rng: np.random.Generator) -> p
         d.loc[tail, cols] = np.nan
     elif mode == "noise":
         base = float(d.loc[k, "Close"])
-        close = base * np.exp(np.cumsum(rng.normal(0, 0.05, n)))     # 剧烈的随机游走
+        close = base * np.exp(np.cumsum(rng.normal(0, 0.05, n)))     # violent random walk
         opn = close * np.exp(rng.normal(0, 0.02, n))
         hi = np.maximum(opn, close) * np.exp(np.abs(rng.normal(0, 0.02, n)))
         lo = np.minimum(opn, close) * np.exp(-np.abs(rng.normal(0, 0.02, n)))
@@ -100,18 +100,18 @@ def _perturb(df: pd.DataFrame, k: int, mode: str, rng: np.random.Generator) -> p
 def future_tamper_test(df: pd.DataFrame, cut_rows: list[int], window_rows: int = 40_000,
                        modes=("nan", "noise", "truncate"), verbose: bool = True,
                        builder=build_features) -> pd.DataFrame:
-    """核心防泄露测试。
+    """Core leakage test.
 
-    df: 拼接后的完整表（RangeIndex）。builder(df) -> (特征表, 特征列名)，默认为本包的特征管线。
-    为加快速度，只取 cut 之前 window_rows 行
-    作为测试样本（篡改前后用的是同一个子样本，所以对比是公平的；
-    window_rows 远大于最长依赖 = 30 天 z-score 窗口 + 7 天因子窗口）。
+    df: the full concatenated table (RangeIndex). builder(df) -> (feature table, feature names); defaults to this package's pipeline.
+    For speed only the window_rows rows before cut are used
+    as the test sample (the same sub-sample is used before and after tampering, so the comparison is fair;
+    window_rows is far longer than the longest dependency = 30-day z-score window + 7-day feature window).
     """
     rng = np.random.default_rng(SEED)
     rows = []
     for cut in cut_rows:
         lo = max(0, cut - window_rows)
-        hi = min(len(df), cut + 3000)             # 保留 cut 之后的一段，供篡改
+        hi = min(len(df), cut + 3000)             # keep a stretch after cut to tamper with
         sub = df.iloc[lo:hi].reset_index(drop=True)
         k = cut - lo
         base, cols = builder(sub)
@@ -121,7 +121,7 @@ def future_tamper_test(df: pd.DataFrame, cut_rows: list[int], window_rows: int =
             b = pert.loc[:k].to_numpy()
             same = np.array_equal(a, b, equal_nan=True)
             n_bad_cols = int((~((a == b) | (np.isnan(a) & np.isnan(b)))).any(0).sum())
-            # 灵敏度：篡改后 k+1 之后的特征应当变化（截断模式下这些行不存在，跳过）
+            # sensitivity: features after k+1 should change after tampering (rows do not exist in truncate mode; skip)
             if mode == "truncate":
                 sensitive = True
             else:
@@ -136,33 +136,33 @@ def future_tamper_test(df: pd.DataFrame, cut_rows: list[int], window_rows: int =
                 print(f"  cut={df['Timestamp'].iloc[cut]}  mode={mode:<8}  "
                       f"identical={same}  mismatched_cols={n_bad_cols}  sensitive={sensitive}")
     res = pd.DataFrame(rows)
-    assert res["identical"].all(), "检测到数据穿越：篡改未来数据改变了过去的特征！"
-    assert res["sensitive"].all(), "篡改测试不灵敏（篡改后未来特征也没变），测试无效"
+    assert res["identical"].all(), "leakage detected: tampering with future data changed past features!"
+    assert res["sensitive"].all(), "tampering test is not sensitive (future features did not change); test invalid"
     return res
 
 
 def column_checks(feature_cols: list[str]) -> None:
     raw = {"Open", "High", "Low", "Close", "Volume", "Target"}
     bad = raw.intersection(feature_cols)
-    assert not bad, f"特征中包含原始非平稳列: {bad}"
-    assert not any(c.startswith("aux_") for c in feature_cols), "辅助列混入特征"
+    assert not bad, f"raw non-stationary columns among features: {bad}"
+    assert not any(c.startswith("aux_") for c in feature_cols), "auxiliary columns mixed into features"
 
 
 def run_all(df: pd.DataFrame, test_start: pd.Timestamp, feature_cols: list[str]) -> pd.DataFrame:
-    print("[1/3] 静态源码扫描 ...")
+    print("[1/3] static source scan ...")
     issues = static_scan()
-    assert not issues, "静态扫描失败:\n" + "\n".join(issues)
-    print("  PASS：features.py / data.py 中不含禁用模式")
+    assert not issues, "static scan failed:\n" + "\n".join(issues)
+    print("  PASS: no forbidden patterns in features.py / data.py")
 
-    print("[2/3] 列检查 ...")
+    print("[2/3] column check ...")
     column_checks(feature_cols)
-    print(f"  PASS：{len(feature_cols)} 个特征，均不含原始 OHLCV")
+    print(f"  PASS: {len(feature_cols)} features, none is raw OHLCV")
 
-    print("[3/3] 未来篡改测试（NaN / 随机噪声 / 截断）...")
+    print("[3/3] future-tampering test (NaN / random noise / truncate) ...")
     t0 = int(np.searchsorted(df["Timestamp"].values, np.datetime64(test_start)))
     n = len(df)
-    # test 第一行、test 前 1 行（train 最后一行）、test 中段、test 后半起点附近、倒数第 50 行
+    # first test row, the row before it (last train row), mid-test, start of the second half, 50th row from the end
     cuts = sorted({t0 - 1, t0, t0 + 700, t0 + 1440, n - 50})
     res = future_tamper_test(df, cuts)
-    print(f"  PASS：{len(res)} 项篡改测试全部逐位一致")
+    print(f"  PASS: all {len(res)} tampering tests bit-identical")
     return res

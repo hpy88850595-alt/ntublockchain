@@ -51,6 +51,7 @@ from btc_model.features import base_features, fit_hmm, hmm_filter, mtf_features 
 from btc_model.postproc import sigma_table      # noqa: E402
 
 CMP_DIR = OUT_DIR / "compare_segA"
+BLEND = "50/50 standardised blend (Row P + segment_A)"
 A3 = ["lgb_esvn", "cat_full", "cat_esvn"]
 SEEDS3 = 3                                       # segment_A：每个模型 3 个种子（0、1、2）
 
@@ -198,55 +199,58 @@ def evaluate():
     y_p, out_p = row_p_outputs()
     y_s, out_s, wk = segment_a_outputs(folds)
     for a, b in zip(y_p, y_s):
-        assert len(a) == len(b) and np.allclose(a, b), "两个方案的验证块不一致"
+        assert len(a) == len(b) and np.allclose(a, b), "validation blocks of the two pipelines differ"
     prev_sd = lambda arrs, k: arrs[k - 1].std() if k > 0 else arrs[k].std()
     out_b = [0.5 * out_p[k] / prev_sd(out_p, k) + 0.5 * out_s[k] / prev_sd(out_s, k) for k in range(len(out_p))]
 
     rows = []
-    for name, outs in [("Row P", out_p), ("segment_A", out_s), ("50/50 标准化融合（Row P + segment_A）", out_b)]:
+    for name, outs in [("Row P", out_p), ("segment_A", out_s), (BLEND, out_b)]:
         r5, m5 = metrics(y_p, outs, range(5))
         _, m4 = metrics(y_p, outs, range(1, 5))
         rows.append((name, r5, m5, m4))
         print(name, np.round(r5, 4), {k: round(v, 4) for k, v in m5.items()})
 
     audit_res = joblib.load(CMP_DIR / "audit.pkl") if (CMP_DIR / "audit.pkl").exists() else None
-    L = ["# 最终 CV 对比：Row P vs segment_A（同一套 5 折 purged + embargoed 切分）", "",
-         "验证块：2025-07-23 → 2026-10-16，每折 90 天，purge 1 + embargo 96 根；只使用训练期标签，"
-         "不读取 test.csv 的收盘价，不计算任何测试期分数。", "",
-         "## F0–F4", "",
-         "| 方案 | F0 | F1 | F2 | F3 | F4 | 均值 | 标准差 | 均值−标准差 | 拼接 ρ |",
+    L = ["# Final CV comparison: Row P vs segment_A (same 5-fold purged + embargoed split)", "",
+         "Validation blocks: 2025-07-23 -> 2026-10-16, 90 days per fold, purge 1 + embargo 96 bars; training-period "
+         "labels only (test.csv closes are never read and no test-period score is computed).", "",
+         "## F0-F4", "",
+         "| Pipeline | F0 | F1 | F2 | F3 | F4 | Mean | Std | Mean - std | Pooled rho |",
          "|---|---|---|---|---|---|---|---|---|---|"]
     for name, r5, m5, _ in rows:
         L.append(f"| {name} | " + " | ".join(f"{v:+.4f}" for v in r5)
                  + f" | {m5['mean']:+.4f} | {m5['std']:.4f} | {m5['mms']:+.4f} | {m5['pooled']:+.4f} |")
-    L += ["", "## F1–F4（每折的融合 / 后处理选择只用更早折，完全 walk-forward）", "",
-          "| 方案 | 均值 | 标准差 | 均值−标准差 | 拼接 ρ |", "|---|---|---|---|---|"]
+    L += ["", "## F1-F4 (each fold's blending / post-processing choices use earlier folds only: fully walk-forward)", "",
+          "| Pipeline | Mean | Std | Mean - std | Pooled rho |", "|---|---|---|---|---|"]
     for name, _, _, m4 in rows:
         L.append(f"| {name} | {m4['mean']:+.4f} | {m4['std']:.4f} | {m4['mms']:+.4f} | {m4['pooled']:+.4f} |")
-    L += ["", "## 说明", "",
-          "- **Row P**：`gemini_idea` 管线（SEED = 42）。F1–F4 为 walk-forward 融合；F0 没有更早的折，"
-          "使用先验权重、p = 1、不截顶、z 模式截断。",
-          "- **segment_A**：main 分支 `btc_model/` 的 A3 模型（lgb_esvn / cat_full / cat_esvn，各 3 种子）按 Row P 的"
-          "切分重训；后处理为原选中配置（Parkinson σ 截顶 2×、σ³、周末权重 λ = 1，walk-forward），"
-          "标准化改为因果版本（除以上一个验证块的标准差）。"
-          f"各折使用的周末权重：{wk}。",
-          "- **50/50 融合**：两个方案的输出各自除以上一个验证块输出的标准差（F0 用自身）后等权平均。",
-          "- 两个方案的设计都曾在与这些验证块重叠的时期上做过选择（Row P 的 6 轮消融；segment_A 的 24 × 30 天折），"
-          "因此两者的分数都带有一定的选择偏差，并非严格的样本外估计。", ""]
+    L += ["", "## Notes", "",
+          "- **Row P**: the `gemini_idea` pipeline (SEED = 42). F1-F4 use walk-forward blending; F0 has no earlier fold "
+          "and uses the prior weights, p = 1, no cap and z-mode clipping.",
+          "- **segment_A**: the A3 model of `btc_model/` (lgb_esvn / cat_full / cat_esvn, 3 seeds each) retrained on Row P's "
+          "split; post-processing is the originally selected configuration (Parkinson sigma capped at 2x, sigma^3, "
+          "weekend weight lambda = 1, walk-forward) with causal normalisation (divide by the previous block's std). "
+          f"Weekend weights per fold: {wk}.",
+          "- **50/50 blend**: each pipeline's output is divided by the std of its output in the previous block "
+          "(F0 uses its own), then averaged with equal weights.",
+          "- Both designs were chosen on periods that overlap these blocks (Row P's 6 ablation rounds; segment_A's "
+          "24 x 30-day folds), so both scores carry some selection bias and are not strictly out-of-sample.", ""]
     if audit_res is not None:
         t = audit_res["tamper"]
-        L += ["## segment_A 防泄露审计", "",
-              f"- 未来篡改测试：{len(t)} 项，mismatched_cols 全为 0：{bool((t.mismatched_cols == 0).all())}；"
-              f"逐位一致：{bool(t.identical.all())}；测试灵敏：{bool(t.sensitive.all())}",
-              f"- 静态源码扫描（btc_model/features.py、es_vn.py）：" +
-              ("；".join(audit_res["static"]) if audit_res["static"] else "无问题"),
-              f"- 确定性（同折同种子训练两次 lgb_esvn）：最大绝对差 {audit_res['max_diff']:.1e}"
-              "（LightGBM 多线程求和顺序造成的浮点误差，≤ 1e-12，数值上可复现；segment_A 未开启 deterministic 模式）",
-              "- 已修复：原 `es_vn.sigma()` / `postproc.sigma_table()` 的 `bfill()` 改为固定下限（只影响 2017 年预热期前 ~20 根，"
-              "2018 年起的数值不变）；原 `postproc.fold_std_norm` 用整个窗口（含 test 全部 2,881 根）的预测标准差归一化，"
-              "最终管线改用 `causal_fold_norm`（上一个窗口的标准差）。",
-              "- 扫描仍报告的 `.fit()` 是 HMM 在 2018-01 → 2024-01 训练数据上的拟合（参数随后固定，早于所有验证期），"
-              "`fillna(0.0)` 是 HMM 观测在预热期的常数填充，均不属于全局拟合 / 全局统计量填充。", ""]
+        L += ["## segment_A leakage audit", "",
+              f"- Future-tampering tests: {len(t)}; all mismatched_cols == 0: {bool((t.mismatched_cols == 0).all())}; "
+              f"bit-identical: {bool(t.identical.all())}; test is sensitive: {bool(t.sensitive.all())}",
+              "- Static source scan (btc_model/features.py, es_vn.py): " +
+              ("; ".join(audit_res["static"]) if audit_res["static"] else "no issues"),
+              f"- Determinism (lgb_esvn trained twice on the same fold and seed): max abs difference {audit_res['max_diff']:.1e} "
+              "(floating-point summation order of multi-threaded LightGBM; <= 1e-12, numerically reproducible)",
+              "- Fixed: the `bfill()` in `es_vn.sigma()` / `postproc.sigma_table()` was replaced by a fixed floor (affects "
+              "only ~20 warm-up bars in 2017; values from 2018 on are unchanged); `postproc.fold_std_norm` normalised by the "
+              "std of the whole window (including all 2,881 test bars), so the final pipeline uses `causal_fold_norm` "
+              "(std of the previous window) instead.",
+              "- The `.fit()` still reported by the scan is the HMM fit on 2018-01 -> 2024-01 training data (parameters "
+              "frozen afterwards, before every validation period); `fillna(0.0)` is a constant fill of the HMM inputs "
+              "during warm-up. Neither is a global fit or a global-statistic fill.", ""]
     (ROOT / "results" / "final_cv_comparison.md").write_text("\n".join(L), encoding="utf-8")
     print("→ results/final_cv_comparison.md")
 

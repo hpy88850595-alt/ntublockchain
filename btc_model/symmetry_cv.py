@@ -134,7 +134,7 @@ def evaluate():
         P.FOLD_DIR = fold_dir
         P.CFG = dict(json.load(open(ROOT / "results" / "postproc_selected.json")), p=p)
         res = P.postprocess()
-        s = res["rho"]["最终（+周末权重）"]
+        s = res["rho"][P.FINAL]
         sel, conf = s[list(P.SEL)], s[list(P.CONF)]
         rows.append(dict(name=name, sel_mean=sel.mean(), sel_std=sel.std(ddof=0), sel_mms=sel.mean() - sel.std(ddof=0),
                          conf_mean=conf.mean(), all_mean=s.mean(), n_pos=int((s > 0).sum())))

@@ -1,17 +1,17 @@
-"""按作业要求（Assignment "4. Deliverables"）把最终方案 segment_A（A3）打包成 <Matric>.zip。
+"""Pack the final model segment_A (A3) into <Matric>.zip as required by the assignment ("4. Deliverables").
 
     python btc_model/make_submission_zip.py --matric G2503444D --leaderboard path/to/leaderboard.png
 
-ZIP 根目录（作业要求的 6 个文件）：
-    notebook.ipynb   完整流程（已运行，含输出）
-    notebook.html    notebook 的 HTML 导出（jupyter nbconvert）
-    submission.csv   预测（Timestamp, Prediction；2,881 行）
-    model.pkl        训练好的模型与后处理参数
-    README.pdf       文档：README.md + 全部 156 个因子的定义（docs/ 因子附录）
-    leaderboard.png  Kaggle 排行榜截图（由学生提供，--leaderboard）
-另附重跑 notebook 所需的代码与数据：btc_model/、gemini_idea/（防泄露审计与备选方案）、results/（锁定配置与结果表）、
-docs/、notebooks/、requirements.txt、train.csv.zip、test.csv、sample_submission.csv。
-README.pdf 需要 pandoc 与 Chromium（只用于生成文档）。
+ZIP root (the 6 required files):
+    notebook.ipynb   full pipeline (executed, with outputs)
+    notebook.html    HTML export of the notebook (jupyter nbconvert)
+    submission.csv   predictions (Timestamp, Prediction; 2,881 rows)
+    model.pkl        trained models and post-processing parameters
+    README.pdf       documentation: README.md + definition of all 156 features (docs/features_en.md)
+    leaderboard.png  Kaggle leaderboard screenshot (provided by the student, --leaderboard)
+Also included, so the notebook can be re-run: btc_model/, gemini_idea/ (leakage tests and alternative pipeline),
+results/ (locked configurations and result tables), docs/, notebooks/, requirements.txt, train.csv.zip, test.csv,
+sample_submission.csv. Building README.pdf needs pandoc and Chromium (documentation only).
 """
 import argparse
 import hashlib
@@ -23,7 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CHROME = os.environ.get("CHROME", "/opt/pw-browsers/chromium")
-FACTOR_DOC = ROOT / "docs" / "segment_A_模型与因子说明.md"
+FACTOR_DOC = ROOT / "docs" / "features_en.md"   # python btc_model/factor_doc.py --en
 
 REQUIRED = ["notebook.ipynb", "notebook.html", "submission.csv", "model.pkl", "README.pdf"]
 SUPPORT = ["README.md", "requirements.txt", "train.csv.zip", "test.csv", "sample_submission.csv", ".gitignore",
@@ -49,9 +49,8 @@ a { color: #1a5fb4; text-decoration: none; }
 
 
 def readme_markdown():
-    """README.md + 因子文档中的"附录：全部 156 个因子"（满足 Features Usage：每个因子的定义）。"""
-    doc = FACTOR_DOC.read_text(encoding="utf-8")
-    appendix = doc[doc.index("## 附录：全部 156 个因子"):]
+    """README.md + appendix with the definition of all 156 features (Features Usage)."""
+    appendix = FACTOR_DOC.read_text(encoding="utf-8")
     return ROOT.joinpath("README.md").read_text(encoding="utf-8").rstrip() + "\n\n" + appendix
 
 
@@ -62,7 +61,7 @@ def build_pdf():
         (tmp / "README.md").write_text(readme_markdown(), encoding="utf-8")
         html = tmp / "README.html"
         subprocess.run(["pandoc", str(tmp / "README.md"), "-f", "gfm", "-t", "html5", "-s",
-                        "--metadata", "title=SC6117 Crypto Forecasting — segment_A (A3)",
+                        "--metadata", "pagetitle=SC6117 Crypto Forecasting - segment_A (A3)",
                         "--css", str(tmp / "style.css"), "-o", str(html)], check=True)
         subprocess.run([CHROME, "--headless", "--no-sandbox", "--disable-gpu", "--no-pdf-header-footer",
                         f"--print-to-pdf={ROOT / 'README.pdf'}", html.as_uri()], check=True, capture_output=True)
@@ -88,8 +87,8 @@ def walk(item):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--matric", default="Matric", help="NTU matric number，zip 命名为 <matric>.zip")
-    ap.add_argument("--leaderboard", help="Kaggle 排行榜截图，放入 zip 时命名为 leaderboard.png")
+    ap.add_argument("--matric", default="Matric", help="NTU matric number; the zip is named <matric>.zip")
+    ap.add_argument("--leaderboard", help="Kaggle leaderboard screenshot, stored in the zip as leaderboard.png")
     a = ap.parse_args()
     build_pdf()
     build_html()
@@ -104,7 +103,7 @@ def main():
             z.write(a.leaderboard, "leaderboard.png")
             n += 1
         else:
-            print("警告：未提供 --leaderboard，zip 中缺少 leaderboard.png（作业要求的第 6 个文件）")
+            print("WARNING: no --leaderboard given; leaderboard.png (required file 6) is missing from the zip")
     md5 = hashlib.md5((ROOT / "submission.csv").read_bytes()).hexdigest()
     print(f"written {out}  ({n} files, {out.stat().st_size / 1e6:.1f} MB); submission.csv md5 {md5}")
 

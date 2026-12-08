@@ -136,9 +136,9 @@ def output_blend(base_res, v6):
 def evaluate():
     v6 = pd.read_parquet(V6_PRED)
     base = baseline()
-    s0 = base["rho"]["最终（+周末权重）"]
+    s0 = base["rho"][P.FINAL]
     mem = four_members(v6)
-    s1 = mem["rho"]["最终（+周末权重）"]
+    s1 = mem["rho"][P.FINAL]
     s2, chosen = output_blend(base, v6)
     res = {"基线（当前提交）": s0, "四成员等权（A3 + v6）": s1, "输出层加权（walk-forward）": s2}
 
