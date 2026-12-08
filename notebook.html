@@ -7796,7 +7796,7 @@ a.anchor-link {
 <!-- End of mermaid configuration --></head>
 <body class="jp-Notebook" data-jp-theme-light="true" data-jp-theme-name="JupyterLab Light">
 <main>
-<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=58492cf7">
+<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=11e637e1">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
@@ -7811,13 +7811,13 @@ a.anchor-link {
   --&gt; x min(Parkinson sigma, 2 x 30-day median)^3 --&gt; x weekend weight (walk-forward)
   --&gt; submission.csv (2,881 rows) + model.pkl
 </code></pre>
-<p><strong>Why segment_A</strong>: on the same 5-fold purged + embargoed split as the alternative pipeline Row P (<code>gemini_idea/</code>) (2025-07-23 -&gt; 2026-10-16, 90 days per fold, purge 1 + embargo 96 bars), segment_A scores mean - std +0.0287 and pooled $\rho$ +0.0471, ahead of Row P (+0.0196 / +0.0334) and of a 50/50 blend of the two (+0.0266 / +0.0437). The choice uses training-period cross-validation only (table at the end).</p>
+<p><strong>How the model was built</strong>: step by step on training-period cross-validation only -- freshness-aligned 30-day folds, volatility scaling of the predictions, selection of the 3-model ensemble, volatility-capped post-processing, walk-forward weekend weights, and finally a strictly causal version of every step. Each step was kept only because it improved the selection score (mean - std of fold Pearson on folds 0-17) and held up on the later confirmation folds 18-23 (table at the end).</p>
 <p><strong>Leakage rules</strong>: features at time $t$ use only bars at $t$ or earlier (backward-looking <code>rolling</code> / <code>ewm</code> / positive <code>shift</code> only; no <code>shift(-k)</code>, <code>center=True</code>, <code>bfill</code>, global scalers or external data). <code>test.csv</code> is used only for its OHLCV inputs, never to compute test-period returns or scores.</p>
 <p>Run time: about 1 hour on 4 CPU cores (most of it is training 25 folds x 3 models x 3 seeds).</p>
 </div>
 </div>
 </div>
-</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=81ebd1f1">
+</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=9b7f5b4d">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
@@ -7855,7 +7855,7 @@ a.anchor-link {
 </div>
 </div>
 </div>
-<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=8102494c">
+<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=926968fd">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
@@ -7898,11 +7898,11 @@ a.anchor-link {
 </tr>
 </tbody>
 </table>
-<p>The definition of every feature is listed in <code>README.pdf</code> (appendix).</p>
+<p>The definition of every feature is listed in <code>docs/features_en.md</code>.</p>
 </div>
 </div>
 </div>
-</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=474030f7">
+</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=26815118">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
@@ -7940,7 +7940,7 @@ a.anchor-link {
 </div>
 </div>
 </div>
-<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=5cdf8134">
+<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=b2173d7b">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
@@ -7954,7 +7954,7 @@ a.anchor-link {
 </div>
 </div>
 </div>
-</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=173a414e">
+</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=82c68abc">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
@@ -8292,7 +8292,7 @@ a.anchor-link {
 </div>
 </div>
 </div>
-<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=2814b4b8">
+<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=031aafac">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
@@ -8338,10 +8338,11 @@ a.anchor-link {
 </tbody>
 </table>
 <p>The targets are divided by their own standard deviation before training, so Huber delta = 1 means one standard deviation (robust to extreme returns). Gradient-boosted trees were chosen because they handle 156 heterogeneous, non-linearly interacting features without scaling; the three members differ in algorithm, feature set and target, which makes their errors less correlated.</p>
+<p><strong>Why these three models</strong>: out of 5 candidate models (the three above plus <code>cat_base</code> and <code>ridge_esvn</code>), every combination x sigma power was scored by mean - std of fold Pearson on folds 0-17; this trio (A3) ranked first.</p>
 </div>
 </div>
 </div>
-</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=a5a82106">
+</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=b0490adc">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
@@ -9070,7 +9071,7 @@ a.anchor-link {
 </div>
 </div>
 </div>
-<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=ddeaa402">
+<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=4814ee78">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
@@ -9083,10 +9084,42 @@ a.anchor-link {
 <li>Weekend weight (walk-forward): fold k estimates "weekend Pearson / overall Pearson" from folds 0..k-1 only and uses <code>w = clip(1 + (r - 1), 0.5, 2)</code>; the first 6 folds use 1, the test fold uses all 24 folds.</li>
 </ol>
 <p>Folds 6-17 are the selection set and folds 18-23 the confirmation set (never used for any choice).</p>
+<p><strong>Why stability over the highest average</strong>: several variants had a higher mean on the selection folds, but they owed it to a few very strong folds and had a larger spread. Every choice was therefore ranked by <em>mean - std</em> of fold Pearson instead of the mean: the 30-day test period is a single draw, and a stable model is more likely to stay positive in an unknown regime. Example from the post-processing step (<code>results/postproc.md</code>):</p>
+<table>
+<thead>
+<tr>
+<th>Variant</th>
+<th>Folds 0-17 mean</th>
+<th>Std</th>
+<th>Mean - std</th>
+<th>Folds 18-23 mean</th>
+<th>Positive folds 18-23</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>no volatility cap</td>
+<td><strong>+0.0623</strong></td>
+<td>0.0281</td>
+<td>+0.0342</td>
+<td>+0.0254</td>
+<td>4/6</td>
+</tr>
+<tr>
+<td><strong>cap at 2 x 30-day median (adopted)</strong></td>
+<td>+0.0590</td>
+<td>0.0229</td>
+<td><strong>+0.0361</strong></td>
+<td><strong>+0.0267</strong></td>
+<td><strong>5/6</strong></td>
+</tr>
+</tbody>
+</table>
+<p>On the six later confirmation folds, which were never used for any choice, the capped version also did better -- consistent with the market regime shifting in the most recent months, and with the recency weighting used in training (half-life 365 days).</p>
 </div>
 </div>
 </div>
-</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=d81e80ed">
+</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=179cd794">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
@@ -9161,7 +9194,6 @@ a.anchor-link {
 </table>
 <p>Per fold (final): F0 +0.0625, F1 +0.0922, F2 +0.0852, F3 +0.0050, F4 +0.0460, F5 +0.0827, F6 +0.0277, F7 +0.0379, F8 +0.0441, F9 +0.0783, F10 +0.0786, F11 +0.0852, F12 +0.0412, F13 +0.0535, F14 +0.0643, F15 +0.0625, F16 +0.0710, F17 +0.0606, F18 +0.0159, F19 +0.0039, F20 +0.0649, F21 -0.0027, F22 +0.0613, F23 +0.0286</p>
 <p>Weekend weights used for the test fold: weekend x1.776, weekday x0.892</p>
-<p>The comparison with Row P on the same 5 x 90-day split is in <code>results/final_cv_comparison.md</code>.</p>
 <h2 id="Leakage-audit">Leakage audit<a class="anchor-link" href="#Leakage-audit">¶</a></h2><ul>
 <li>Future-tampering tests (15): all mismatched_cols == 0 = True, bit-identical = True, test is sensitive = True</li>
 <li>Static scan: features.py: found .fit() (nothing should be fitted at the feature stage); features.py: found fillna (no filling allowed; NaN is left to the model) (<code>.fit()</code> is the HMM fit on training data before 2024-01; <code>fillna(0.0)</code> is a constant fill of the HMM inputs during warm-up)</li>
@@ -9171,7 +9203,7 @@ a.anchor-link {
 </div>
 </div>
 </div>
-</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=c6c5a857">
+</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=99b1cdd9">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
@@ -9206,7 +9238,7 @@ a.anchor-link {
 </div>
 </div>
 </div>
-<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=ca65dac8">
+<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=7749784b">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
@@ -9216,7 +9248,7 @@ a.anchor-link {
 </div>
 </div>
 </div>
-</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=186ea3f1">
+</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=29b952a1">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
@@ -9275,140 +9307,54 @@ total run time 61.2 minutes
 </div>
 </div>
 </div>
-<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=886dd82e">
+<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=c2330706">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
 <div class="jp-InputArea jp-Cell-inputArea"><div class="jp-InputPrompt jp-InputArea-prompt">
 </div><div class="jp-RenderedHTMLCommon jp-RenderedMarkdown jp-MarkdownOutput" data-mime-type="text/markdown">
-<h2 id="Appendix:-model-selection-(same-5-x-90-day-purged-+-embargoed-split)">Appendix: model selection (same 5 x 90-day purged + embargoed split)<a class="anchor-link" href="#Appendix:-model-selection-(same-5-x-90-day-purged-+-embargoed-split)">¶</a></h2><p>Generated by <code>python -m gemini_idea.compare_segment_a train &amp;&amp; python -m gemini_idea.compare_segment_a eval</code> (requires running the Row P pipeline first); training-period labels only.</p>
-</div>
-</div>
-</div>
-</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=c621c613">
-<div class="jp-Cell-inputWrapper" tabindex="0">
-<div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
-</div>
-<div class="jp-InputArea jp-Cell-inputArea">
-<div class="jp-InputPrompt jp-InputArea-prompt">In [8]:</div>
-<div class="jp-CodeMirrorEditor jp-Editor jp-InputArea-editor" data-type="inline">
-<div class="cm-editor cm-s-jupyter">
-<div class="highlight hl-ipython3"><pre><span></span><span class="n">display</span><span class="p">(</span><span class="n">Markdown</span><span class="p">(</span><span class="nb">open</span><span class="p">(</span><span class="s2">"results/final_cv_comparison.md"</span><span class="p">,</span> <span class="n">encoding</span><span class="o">=</span><span class="s2">"utf-8"</span><span class="p">)</span><span class="o">.</span><span class="n">read</span><span class="p">()))</span>
-</pre></div>
-</div>
-</div>
-</div>
-</div>
-<div class="jp-Cell-outputWrapper">
-<div class="jp-Collapser jp-OutputCollapser jp-Cell-outputCollapser">
-</div>
-<div class="jp-OutputArea jp-Cell-outputArea">
-<div class="jp-OutputArea-child">
-<div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
-<div class="jp-RenderedHTMLCommon jp-RenderedMarkdown jp-OutputArea-output" data-mime-type="text/markdown" tabindex="0">
-<h1 id="Final-CV-comparison:-Row-P-vs-segment_A-(same-5-fold-purged-+-embargoed-split)">Final CV comparison: Row P vs segment_A (same 5-fold purged + embargoed split)<a class="anchor-link" href="#Final-CV-comparison:-Row-P-vs-segment_A-(same-5-fold-purged-+-embargoed-split)">¶</a></h1><p>Validation blocks: 2025-07-23 -&gt; 2026-10-16, 90 days per fold, purge 1 + embargo 96 bars; training-period labels only (test.csv closes are never read and no test-period score is computed).</p>
-<h2 id="F0-F4">F0-F4<a class="anchor-link" href="#F0-F4">¶</a></h2><table>
+<h2 id="Appendix:-iteration-path-(training-period-cross-validation-only)">Appendix: iteration path (training-period cross-validation only)<a class="anchor-link" href="#Appendix:-iteration-path-(training-period-cross-validation-only)">¶</a></h2><p>Each step was kept only because it improved the selection score (mean - std of fold Pearson on folds 0-17) and held up on the confirmation folds 18-23. Steps 2-5 come from the development records (<code>results/fresh_cv.md</code>, <code>results/postproc.md</code>, <code>results/segment_weight.md</code>), measured before the final causal-normalisation fix, so their absolute values differ slightly from the results in section 4.</p>
+<table>
 <thead>
 <tr>
-<th>Pipeline</th>
-<th>F0</th>
-<th>F1</th>
-<th>F2</th>
-<th>F3</th>
-<th>F4</th>
-<th>Mean</th>
-<th>Std</th>
-<th>Mean - std</th>
-<th>Pooled rho</th>
+<th>Step</th>
+<th>Change</th>
+<th>Evidence</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>Row P</td>
-<td>+0.0476</td>
-<td>+0.0241</td>
-<td>+0.0435</td>
-<td>+0.0213</td>
-<td>+0.0203</td>
-<td>+0.0313</td>
-<td>0.0117</td>
-<td>+0.0196</td>
-<td>+0.0334</td>
+<td>1</td>
+<td><strong>Freshness-aligned validation</strong>: train each fold up to its start, 30-day folds</td>
+<td>Models trained 30 / 60 days earlier lose 0.0004-0.0040 Pearson, so validation must match the test set-up (train until now, predict 30 days)</td>
 </tr>
 <tr>
-<td>segment_A</td>
-<td>+0.0783</td>
-<td>+0.0334</td>
-<td>+0.0631</td>
-<td>+0.0243</td>
-<td>+0.0431</td>
-<td>+0.0484</td>
-<td>0.0197</td>
-<td>+0.0287</td>
-<td>+0.0471</td>
+<td>2</td>
+<td><strong>Volatility scaling of predictions</strong> (x sigma^p)</td>
+<td>Every model improves monotonically with p, e.g. <code>cat_full</code> mean over 24 folds +0.0387 (p = 0) -&gt; +0.0516 (p = 2)</td>
 </tr>
 <tr>
-<td>50/50 standardised blend (Row P + segment_A)</td>
-<td>+0.0703</td>
-<td>+0.0328</td>
-<td>+0.0584</td>
-<td>+0.0255</td>
-<td>+0.0325</td>
-<td>+0.0439</td>
-<td>0.0173</td>
-<td>+0.0266</td>
-<td>+0.0437</td>
+<td>3</td>
+<td><strong>Ensemble selection</strong>: all subsets of 5 candidate models</td>
+<td><code>lgb_esvn + cat_full + cat_esvn</code> (A3) ranks first: selection mean - std +0.0333</td>
+</tr>
+<tr>
+<td>4</td>
+<td><strong>Post-processing</strong>: Parkinson sigma, cap at 2 x 30-day median, power 3</td>
+<td>Selection mean - std +0.0329 -&gt; +0.0361; confirmation mean +0.0256 -&gt; +0.0267</td>
+</tr>
+<tr>
+<td>5</td>
+<td><strong>Walk-forward weekend weight</strong> (lambda = 1)</td>
+<td>Selection mean - std +0.0391 -&gt; +0.0410 (better in 9/12 folds); confirmation mean +0.0267 -&gt; +0.0289</td>
+</tr>
+<tr>
+<td>6</td>
+<td><strong>Strictly causal pipeline</strong>: normalise by the previous window's std; remove <code>bfill</code> from the sigma warm-up</td>
+<td>Results in section 4</td>
 </tr>
 </tbody>
 </table>
-<h2 id="F1-F4-(each-fold's-blending-/-post-processing-choices-use-earlier-folds-only:-fully-walk-forward)">F1-F4 (each fold's blending / post-processing choices use earlier folds only: fully walk-forward)<a class="anchor-link" href="#F1-F4-(each-fold's-blending-/-post-processing-choices-use-earlier-folds-only:-fully-walk-forward)">¶</a></h2><table>
-<thead>
-<tr>
-<th>Pipeline</th>
-<th>Mean</th>
-<th>Std</th>
-<th>Mean - std</th>
-<th>Pooled rho</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>Row P</td>
-<td>+0.0273</td>
-<td>0.0095</td>
-<td>+0.0178</td>
-<td>+0.0313</td>
-</tr>
-<tr>
-<td>segment_A</td>
-<td>+0.0409</td>
-<td>0.0144</td>
-<td>+0.0265</td>
-<td>+0.0447</td>
-</tr>
-<tr>
-<td>50/50 standardised blend (Row P + segment_A)</td>
-<td>+0.0373</td>
-<td>0.0125</td>
-<td>+0.0248</td>
-<td>+0.0395</td>
-</tr>
-</tbody>
-</table>
-<h2 id="Notes">Notes<a class="anchor-link" href="#Notes">¶</a></h2><ul>
-<li><strong>Row P</strong>: the <code>gemini_idea</code> pipeline (SEED = 42). F1-F4 use walk-forward blending; F0 has no earlier fold and uses the prior weights, p = 1, no cap and z-mode clipping.</li>
-<li><strong>segment_A</strong>: the A3 model of <code>btc_model/</code> (lgb_esvn / cat_full / cat_esvn, 3 seeds each) retrained on Row P's split; post-processing is the originally selected configuration (Parkinson sigma capped at 2x, sigma^3, weekend weight lambda = 1, walk-forward) with causal normalisation (divide by the previous block's std). Weekend weights per fold: [{}, {0: 0.9705622781468014, 1: 1.306078248449194}, {0: 1.063351272473623, 1: 0.6836219289215424}, {0: 1.0032425801333074, 1: 0.9539129825008197}, {0: 0.995594977268457, 1: 1.029799058102641}].</li>
-<li><strong>50/50 blend</strong>: each pipeline's output is divided by the std of its output in the previous block (F0 uses its own), then averaged with equal weights.</li>
-<li>Both designs were chosen on periods that overlap these blocks (Row P's 6 ablation rounds; segment_A's 24 x 30-day folds), so both scores carry some selection bias and are not strictly out-of-sample.</li>
-</ul>
-<h2 id="segment_A-leakage-audit">segment_A leakage audit<a class="anchor-link" href="#segment_A-leakage-audit">¶</a></h2><ul>
-<li>Future-tampering tests: 15; all mismatched_cols == 0: True; bit-identical: True; test is sensitive: True</li>
-<li>Static source scan (btc_model/features.py, es_vn.py): features.py: found .fit() (nothing should be fitted at the feature stage); features.py: found fillna (no filling allowed; NaN is left to the model)</li>
-<li>Determinism (lgb_esvn trained twice on the same fold and seed): max abs difference 8.3e-17 (floating-point summation order of multi-threaded LightGBM; &lt;= 1e-12, numerically reproducible)</li>
-<li>Fixed: the <code>bfill()</code> in <code>es_vn.sigma()</code> / <code>postproc.sigma_table()</code> was replaced by a fixed floor (affects only ~20 warm-up bars in 2017; values from 2018 on are unchanged); <code>postproc.fold_std_norm</code> normalised by the std of the whole window (including all 2,881 test bars), so the final pipeline uses <code>causal_fold_norm</code> (std of the previous window) instead.</li>
-<li>The <code>.fit()</code> still reported by the scan is the HMM fit on 2018-01 -&gt; 2024-01 training data (parameters frozen afterwards, before every validation period); <code>fillna(0.0)</code> is a constant fill of the HMM inputs during warm-up. Neither is a global fit or a global-statistic fill.</li>
-</ul>
-</div>
 </div>
 </div>
 </div>

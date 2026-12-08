@@ -12,8 +12,6 @@ Per fold (final): F0 +0.0625, F1 +0.0922, F2 +0.0852, F3 +0.0050, F4 +0.0460, F5
 
 Weekend weights used for the test fold: weekend x1.776, weekday x0.892
 
-The comparison with Row P on the same 5 x 90-day split is in `results/final_cv_comparison.md`.
-
 ## Leakage audit
 
 - Future-tampering tests (15): all mismatched_cols == 0 = True, bit-identical = True, test is sensitive = True

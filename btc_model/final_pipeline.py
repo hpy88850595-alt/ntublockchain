@@ -193,7 +193,7 @@ def cv_report(res, audit=None) -> str:
     L += ["", "Per fold (final): " + ", ".join(f"F{k} {v:+.4f}" for k, v in rho[FINAL].items()), "",
           f"Weekend weights used for the test fold: weekend x{res['weights'][FC.N_FOLDS][True]:.3f}, "
           f"weekday x{res['weights'][FC.N_FOLDS][False]:.3f}",
-          "", "The comparison with Row P on the same 5 x 90-day split is in `results/final_cv_comparison.md`.", ""]
+          ""]
     if audit is not None:
         t = audit["tamper"]
         L += ["## Leakage audit", "",
