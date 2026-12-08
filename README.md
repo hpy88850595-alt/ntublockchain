@@ -18,7 +18,7 @@ Modelling code, results and submission for the Kaggle course competition *SC6117
 | `notebook.html` | HTML export of the notebook (all outputs included) |
 | `submission.csv` | Final predictions (2,881 rows, `Timestamp,Prediction`, no NaN / Inf) |
 | `model.pkl` | All test-fold models (3 models x 3 seeds), HMM parameters, normalisation constants, sigma scaling and weekend weights |
-| `README.pdf` | Short (4-page) summary: approach, features usage, model usage, CV results (source `docs/README_submission.md`; built by `python btc_model/make_submission_zip.py`, which also packs `<Matric>.zip`) |
+| `README.pdf` | 4-page summary: approach, features usage (with importance), model usage, validation, CV results (source `docs/README_submission.md`; built by `python btc_model/make_submission_zip.py`, which also packs `<Matric>.zip`) |
 | [`results/final_cv_comparison.md`](results/final_cv_comparison.md) | Model-selection evidence: segment_A vs Row P vs a 50/50 blend on the same CV split |
 | [`results/segment_A_final_cv.md`](results/segment_A_final_cv.md) | segment_A on the 24 x 30-day validation folds, with the leakage audit |
 

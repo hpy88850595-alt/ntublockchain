@@ -31,7 +31,7 @@ SUPPORT = ["README.md", "requirements.txt", "train.csv.zip", "test.csv", "sample
 EXCLUDE_DIRS = {"__pycache__", "step1", ".ipynb_checkpoints", "catboost_info"}
 
 CSS = """
-body { font-family: "DejaVu Sans", sans-serif; font-size: 9.5pt; line-height: 1.4;
+body { font-family: "DejaVu Sans", sans-serif; font-size: 10pt; line-height: 1.45;
        color: #222; max-width: 100%; margin: 0; }
 h1 { font-size: 18pt; border-bottom: 2px solid #333; padding-bottom: 4px; }
 h2 { font-size: 14pt; border-bottom: 1px solid #aaa; padding-bottom: 2px; margin-top: 1.4em; }
