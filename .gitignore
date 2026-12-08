@@ -13,3 +13,6 @@ catboost_info/
 # Python
 __pycache__/
 *.pyc
+
+# 打包生成的提交 zip
+SC6117_*.zip
