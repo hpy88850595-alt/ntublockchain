@@ -1,6 +1,6 @@
 # SC6117 Crypto Forecasting — final model segment_A (A3)
 
-Modelling code, results and submission for the Kaggle course competition *SC6117 Assignment: Crypto Forecasting*. **The final model is segment_A (A3)** (`btc_model/`); the alternative pipeline Row P (`gemini_idea/`) is kept for comparison.
+Modelling code, results and submission for the Kaggle course competition *SC6117 Assignment: Crypto Forecasting*. **The final model is segment_A (A3)** (`btc_model/`).
 
 ---
 
@@ -18,8 +18,7 @@ Modelling code, results and submission for the Kaggle course competition *SC6117
 | `notebook.html` | HTML export of the notebook (all outputs included) |
 | `submission.csv` | Final predictions (2,881 rows, `Timestamp,Prediction`, no NaN / Inf) |
 | `model.pkl` | All test-fold models (3 models x 3 seeds), HMM parameters, normalisation constants, sigma scaling and weekend weights |
-| `README.pdf` | 4-page summary: approach, features usage (with importance), model usage, validation, CV results (source `docs/README_submission.md`; built by `python btc_model/make_submission_zip.py`, which also packs `<Matric>.zip`) |
-| [`results/final_cv_comparison.md`](results/final_cv_comparison.md) | Model-selection evidence: segment_A vs Row P vs a 50/50 blend on the same CV split |
+| `README.pdf` | PDF version of this README (built by `python btc_model/make_submission_zip.py`, which also packs `<Matric>.zip`) |
 | [`results/segment_A_final_cv.md`](results/segment_A_final_cv.md) | segment_A on the 24 x 30-day validation folds, with the leakage audit |
 
 ```bash
@@ -56,7 +55,7 @@ OHLCV (train + test concatenated in time order) --> 156 causal features + sigma 
 | Exponential smoothing (ES) | 24 | EWM smoothing of 8 noisy single-bar features (half-lives 1 hour / 4 hours / 1 day) | Raises the signal-to-noise ratio of very noisy inputs |
 | Volatility-normalised (VN) | 14 | Multi-horizon returns, MA deviations and EMA crossovers divided by sigma x sqrt(w) | Makes trend features comparable across calm and volatile regimes |
 
-The definition, model usage and importance of every feature are listed in [`docs/features_en.md`](docs/features_en.md).
+The definition, model usage and importance of every feature are listed in the appendix at the end of this document (`docs/features_en.md`).
 
 ## 5. Models
 
@@ -91,21 +90,20 @@ The post-processing configuration was selected on validation folds during develo
 - **Determinism**: training twice with the same data and seed gives a max absolute difference < 1e-12 (floating-point summation order in multi-threaded LightGBM).
 - Two changes were made to the original development version to make it strictly causal: the `bfill()` in the sigma warm-up was replaced by a fixed floor (values from 2018 on are unchanged), and window normalisation now divides by the *previous* window's std instead of the window's own std.
 
-## 9. Results (training-period cross-validation only)
+## 9. Iteration path (training-period cross-validation only)
 
-### Model selection: same 5-fold purged + embargoed split
+The model was built step by step; each step was kept only because it improved the selection score (mean − std of fold Pearson on folds 0-17) and held up on the confirmation folds 18-23. Steps 2-5 come from the development records (`results/fresh_cv.md`, `results/postproc.md`, `results/segment_weight.md`), measured before the final causal-normalisation fix, so their absolute values differ slightly from the final table below.
 
-Validation blocks 2025-07-23 -> 2026-10-16, 90 days per fold, purge 1 + embargo 96 bars ([`results/final_cv_comparison.md`](results/final_cv_comparison.md)):
+| Step | Change | Evidence |
+|---|---|---|
+| 1 | **Freshness-aligned validation**: train each fold up to its start, 30-day folds | Models trained 30 / 60 days earlier lose 0.0004-0.0040 Pearson, so validation must match the test set-up (train until now, predict 30 days) |
+| 2 | **Volatility scaling of predictions** (x sigma^p) | Every model improves monotonically with p, e.g. `cat_full` mean over 24 folds +0.0387 (p = 0) -> +0.0516 (p = 2) |
+| 3 | **Ensemble selection**: all subsets of 5 candidate models | `lgb_esvn + cat_full + cat_esvn` (A3) ranks first: selection mean - std +0.0333 |
+| 4 | **Post-processing**: Parkinson sigma, cap at 2 x 30-day median, power 3 | Selection mean - std +0.0329 -> +0.0361; confirmation mean +0.0256 -> +0.0267 |
+| 5 | **Walk-forward weekend weight** (lambda = 1) | Selection mean - std +0.0391 -> +0.0410 (better in 9/12 folds); confirmation mean +0.0267 -> +0.0289 |
+| 6 | **Strictly causal pipeline**: normalise by the previous window's std; remove `bfill` from the sigma warm-up | Final numbers below (essentially unchanged) |
 
-| Pipeline | F0 | F1 | F2 | F3 | F4 | Mean | Std | Mean - std | Pooled rho |
-|---|---|---|---|---|---|---|---|---|---|
-| **segment_A (final)** | +0.0783 | +0.0334 | +0.0631 | +0.0243 | +0.0431 | **+0.0484** | 0.0197 | **+0.0287** | **+0.0471** |
-| 50/50 standardised blend | +0.0703 | +0.0328 | +0.0584 | +0.0255 | +0.0325 | +0.0439 | 0.0173 | +0.0266 | +0.0437 |
-| Row P (`gemini_idea/`) | +0.0476 | +0.0241 | +0.0435 | +0.0213 | +0.0203 | +0.0313 | 0.0117 | +0.0196 | +0.0334 |
-
-segment_A is best on both selection metrics (mean - std and pooled rho) and also beats Row P on F3 and F4 (2026-04 -> 2026-10, outside segment_A's original selection period). Both designs were chosen on periods that partly overlap these blocks, so the scores carry some selection bias.
-
-### segment_A on 24 x 30-day validation folds ([`results/segment_A_final_cv.md`](results/segment_A_final_cv.md))
+### Final model on the 24 x 30-day validation folds ([`results/segment_A_final_cv.md`](results/segment_A_final_cv.md))
 
 | Stage | Folds 6-17 mean | Std | Mean - std | Folds 18-23 mean | All 24 folds mean | Positive folds |
 |---|---|---|---|---|---|---|
@@ -115,37 +113,7 @@ segment_A is best on both selection metrics (mean - std and pooled rho) and also
 
 Weekend weights used for the test fold: weekend x1.78, weekday x0.89. Pearson on folds 18-23 (the last 6 months) is about half of the earlier level, a sign that the market regime is changing.
 
-### Why A3 is the final model (24 x 30-day CV only)
-
-All candidates were evaluated on the same 24 validation folds of 30 days (each trained only on data before the fold). Pre-registered adoption rule: a candidate replaces A3 only if it beats A3 on **both** the selection-set (folds 6-17) mean - std **and** the confirmation-set (folds 18-23) mean.
-
-| Candidate | Folds 6-17 mean | Std | Mean - std | Folds 18-23 mean | All 24 folds mean | Positive folds | Beats A3 on both? |
-|---|---|---|---|---|---|---|---|
-| **A3 (final model)** | +0.0587 | 0.0174 | **+0.0414** | +0.0286 | **+0.0521** | 23/24 | — |
-| Direction-symmetric augmentation, sigma^3 | +0.0592 | 0.0204 | +0.0388 | +0.0290 | +0.0485 | 22/24 | no |
-| Output-level weighting A3 + v6 (walk-forward) | +0.0577 | 0.0193 | +0.0384 | +0.0286 | +0.0516 | 23/24 | no |
-| Four equal-weight members A3 + v6 | +0.0544 | 0.0190 | +0.0354 | +0.0246 | +0.0490 | 23/24 | no |
-| Direction-symmetric + sigma^1 | +0.0551 | 0.0204 | +0.0347 | +0.0268 | +0.0443 | 24/24 | no |
-| sigma^1 (lower sigma power) | +0.0524 | 0.0183 | +0.0341 | +0.0248 | +0.0449 | 24/24 | no |
-| Recent 2-year training window (`results/planb.md`, original version\*) | +0.0555 | 0.0183 | +0.0372 | +0.0196 | — | — | no |
-
-\* This experiment was run before the causal-normalisation change; A3 scored +0.0410 / +0.0289 at that time (A3 was still higher on both metrics on the same basis).
-
-- A3 has the **highest** selection-set mean - std of all candidates and the highest mean over all 24 folds.
-- On the confirmation set the candidates are close to A3: direction-symmetric (sigma^3) is 0.0004 higher, output-level weighting is equal, the rest are lower. **No candidate beats A3 on both metrics**, so A3 is the final model.
-- Short-window experiments (7 / 10-day rolling normalisation, sigma power 0.5 / 0.7, multi-horizon smoothed target) did not pass the rule either ([`results/short_window_cv.md`](results/short_window_cv.md)).
-- Full records: [`results/symmetry_cv.md`](results/symmetry_cv.md), [`results/v6_blend_cv.md`](results/v6_blend_cv.md), [`results/planb.md`](results/planb.md).
-
-## 10. Alternative pipeline: Row P (`gemini_idea/`)
-
-Walk-forward SLSQP risk-adjusted blend of 5 models (LightGBM / CatBoost / CNN-GRU on 72 features, Ridge on 77, regime_ridge on 12). Full description, 6 ablation rounds and end-to-end reproduction in [`gemini_idea/README.md`](gemini_idea/README.md) and [`notebooks/row_p_pipeline.ipynb`](notebooks/row_p_pipeline.ipynb). To regenerate the comparison table:
-
-```bash
-python -m gemini_idea.run_features && python -m gemini_idea.train && python -m gemini_idea.ensemble   # Row P (about 30 minutes)
-python -m gemini_idea.compare_segment_a audit && python -m gemini_idea.compare_segment_a train && python -m gemini_idea.compare_segment_a eval
-```
-
-## 11. Repository layout
+## 10. Repository layout
 
 ```
 .
@@ -160,29 +128,23 @@ python -m gemini_idea.compare_segment_a audit && python -m gemini_idea.compare_s
 │   ├── postproc.py          # sigma table, causal normalisation; post-processing grid (development)
 │   ├── segment_weight.py    # segment reliability weighting grid (development, chose the weekend dimension)
 │   ├── check_leakage.py     # truncation leakage check
-│   ├── fresh_blend.py / planb.py / dropfeat.py / final_variant.py   # development experiments
-│   ├── symmetry_cv.py / v6_blend_cv.py / short_window_cv.py         # later CV experiments (not adopted)
 │   ├── importance.py / perm_importance.py / perm_report.py          # feature importance
 │   ├── factor_doc.py        # feature documentation (docs/features_en.md, docs/segment_A_模型与因子说明.md)
 │   └── make_submission_zip.py   # builds README.pdf and notebook.html, packs <Matric>.zip
-├── gemini_idea/             # alternative pipeline Row P, leakage tests, same-split comparison (compare_segment_a.py)
-├── notebooks/row_p_pipeline.ipynb       # Row P end to end (executed, with outputs)
+├── gemini_idea/             # leakage self-tests (leakage.py) used by the notebook
 ├── docs/                    # feature documentation
 ├── results/                 # tables, figures and locked configurations of every experiment
 ├── train.csv.zip / test.csv / sample_submission.csv
 └── requirements.txt
 ```
 
-## 12. Main result files
+## 11. Main result files
 
 | File | Content |
 |---|---|
-| [`results/final_cv_comparison.md`](results/final_cv_comparison.md) | segment_A vs Row P vs 50/50 blend (same 5-fold split) + segment_A leakage audit |
 | [`results/segment_A_final_cv.md`](results/segment_A_final_cv.md) | final segment_A pipeline on the 24 validation folds |
 | [`results/feature_importance.png`](results/feature_importance.png) | training split-gain importance of the 156 features |
 | [`results/perm_importance.md`](results/perm_importance.md) | permutation importance (single features and feature groups) |
-| [`results/fresh_cv.md`](results/fresh_cv.md) / [`results/postproc.md`](results/postproc.md) / [`results/segment_weight.md`](results/segment_weight.md) | development records: single models x sigma power, post-processing grid, segment weighting |
-| [`results/symmetry_cv.md`](results/symmetry_cv.md) / [`results/v6_blend_cv.md`](results/v6_blend_cv.md) / [`results/short_window_cv.md`](results/short_window_cv.md) / [`results/planb.md`](results/planb.md) | experiments that were not adopted |
-| [`results/gemini/ablation.md`](results/gemini/ablation.md) | Row P's 6 ablation rounds |
+| [`results/fresh_cv.md`](results/fresh_cv.md) / [`results/postproc.md`](results/postproc.md) / [`results/segment_weight.md`](results/segment_weight.md) | iteration records (steps 1-5): single models x sigma power and ensemble selection, post-processing grid, weekend weighting |
 
 Some development records under `results/` and `docs/segment_A_模型与因子说明.md` were written in Chinese during development; this README and `docs/features_en.md` are the English reference.

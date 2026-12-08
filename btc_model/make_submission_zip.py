@@ -7,7 +7,7 @@ ZIP root (the 6 required files):
     notebook.html    HTML export of the notebook (jupyter nbconvert)
     submission.csv   predictions (Timestamp, Prediction; 2,881 rows)
     model.pkl        trained models and post-processing parameters
-    README.pdf       short documentation (docs/README_submission.md): approach, features usage, model usage
+    README.pdf       documentation: README.md + definition of all 156 features (docs/features_en.md)
     leaderboard.png  Kaggle leaderboard screenshot (provided by the student, --leaderboard)
 Also included, so the notebook can be re-run: btc_model/, gemini_idea/ (leakage tests and alternative pipeline),
 results/ (locked configurations and result tables), docs/, notebooks/, requirements.txt, train.csv.zip, test.csv,
@@ -23,7 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CHROME = os.environ.get("CHROME", "/opt/pw-browsers/chromium")
-PDF_SOURCE = ROOT / "docs" / "README_submission.md"   # full feature list: docs/features_en.md
+FACTOR_DOC = ROOT / "docs" / "features_en.md"   # python btc_model/factor_doc.py --en
 
 REQUIRED = ["notebook.ipynb", "notebook.html", "submission.csv", "model.pkl", "README.pdf"]
 SUPPORT = ["README.md", "requirements.txt", "train.csv.zip", "test.csv", "sample_submission.csv", ".gitignore",
@@ -49,8 +49,9 @@ a { color: #1a5fb4; text-decoration: none; }
 
 
 def readme_markdown():
-    """Short submission README (Approach Summary, Features Usage, Model Usage)."""
-    return PDF_SOURCE.read_text(encoding="utf-8")
+    """README.md + appendix with the definition of all 156 features (Features Usage)."""
+    appendix = FACTOR_DOC.read_text(encoding="utf-8")
+    return ROOT.joinpath("README.md").read_text(encoding="utf-8").rstrip() + "\n\n" + appendix
 
 
 def build_pdf():
