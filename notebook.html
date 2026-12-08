@@ -7796,26 +7796,28 @@ a.anchor-link {
 <!-- End of mermaid configuration --></head>
 <body class="jp-Notebook" data-jp-theme-light="true" data-jp-theme-name="JupyterLab Light">
 <main>
-<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=5686e34e">
+<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=58492cf7">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
 <div class="jp-InputArea jp-Cell-inputArea"><div class="jp-InputPrompt jp-InputArea-prompt">
 </div><div class="jp-RenderedHTMLCommon jp-RenderedMarkdown jp-MarkdownOutput" data-mime-type="text/markdown">
-<h1 id="BTC-15-%E5%88%86%E9%92%9F%E5%AF%B9%E6%95%B0%E6%94%B6%E7%9B%8A%E9%A2%84%E6%B5%8B-%E2%80%94%E2%80%94-%E6%9C%80%E7%BB%88%E6%96%B9%E6%A1%88-segment_A%EF%BC%88%E7%AB%AF%E5%88%B0%E7%AB%AF%E5%A4%8D%E7%8E%B0%EF%BC%89">BTC 15 分钟对数收益预测 —— 最终方案 segment_A（端到端复现）<a class="anchor-link" href="#BTC-15-%E5%88%86%E9%92%9F%E5%AF%B9%E6%95%B0%E6%94%B6%E7%9B%8A%E9%A2%84%E6%B5%8B-%E2%80%94%E2%80%94-%E6%9C%80%E7%BB%88%E6%96%B9%E6%A1%88-segment_A%EF%BC%88%E7%AB%AF%E5%88%B0%E7%AB%AF%E5%A4%8D%E7%8E%B0%EF%BC%89">¶</a></h1><p><strong>任务</strong>：预测 $Target_t = \ln(Close_{t+1}/Close_t)$，指标为 Pearson ρ；test 共 2,881 根 15 分钟 K 线。</p>
-<p>本 notebook <strong>从零开始</strong>运行整条管线，只使用仓库中的 <code>train.csv.zip</code>、<code>test.csv</code>、<code>sample_submission.csv</code>，生成 <code>submission.csv</code> 与 <code>model.pkl</code>。所有步骤的实现在 <code>btc_model/final_pipeline.py</code>。</p>
-<pre><code>OHLCV（train + test 按时间拼接）──► 156 个因果因子 + σ ──► 防泄露审计（源码扫描 + 15 项未来篡改测试）
-  ──► 24 个 30 天验证折 + 测试折，每折训练截至折开始前 1 小时
-  ──► A3：lgb_esvn · cat_full · cat_esvn（各 3 个种子）──► z 空间预测
-  ──► 因果标准化（除以上一个窗口的标准差）──► 等权融合 ──► × min(Parkinson σ, 2×30 天中位数)³ ──► × 周末权重（walk-forward）
-  ──► submission.csv（2,881 行）+ model.pkl
+<h1 id="BTC-15-minute-log-return-forecasting----final-model-segment_A-(A3),-end-to-end">BTC 15-minute log-return forecasting -- final model segment_A (A3), end to end<a class="anchor-link" href="#BTC-15-minute-log-return-forecasting----final-model-segment_A-(A3),-end-to-end">¶</a></h1><p><strong>Task</strong>: predict $Target_t = \ln(Close_{t+1}/Close_t)$ for each of the 2,881 15-minute bars in <code>test.csv</code>; the metric is the Pearson correlation $\rho$.</p>
+<p>This notebook runs the whole pipeline <strong>from scratch</strong>. Its only inputs are <code>train.csv.zip</code> (or a plain <code>train.csv</code>), <code>test.csv</code> and <code>sample_submission.csv</code>; it writes <code>submission.csv</code> and <code>model.pkl</code>. Every step is implemented in <code>btc_model/final_pipeline.py</code> (feature code in <code>btc_model/features.py</code> and <code>btc_model/es_vn.py</code>, model training in <code>btc_model/fresh_cv.py</code>).</p>
+<pre><code>OHLCV (train + test concatenated in time order) --&gt; 156 causal features + sigma --&gt; leakage audit (source scan + 15 future-tampering tests)
+  --&gt; 24 validation folds of 30 days + the test fold; each fold trains on data up to 1 hour before it starts
+  --&gt; A3: lgb_esvn, cat_full, cat_esvn (3 seeds each) --&gt; predictions in z-space (return / sigma)
+  --&gt; causal normalisation (divide by the previous window's std) --&gt; equal-weight blend
+  --&gt; x min(Parkinson sigma, 2 x 30-day median)^3 --&gt; x weekend weight (walk-forward)
+  --&gt; submission.csv (2,881 rows) + model.pkl
 </code></pre>
-<p><strong>为什么是 segment_A</strong>：在与备选方案 Row P（<code>gemini_idea/</code>）完全相同的 5 折 purged + embargoed 切分（2025-07-23 → 2026-10-16，每折 90 天，purge 1 + embargo 96）上，segment_A 的均值−标准差 +0.0287、拼接 ρ +0.0471，高于 Row P（+0.0196 / +0.0334）和两者 50/50 融合（+0.0266 / +0.0437）。选择只依据训练期 CV（见文末表格）。</p>
-<p>运行时间：4 核 CPU 约 1 小时（训练 25 折 × 3 模型 × 3 种子占绝大部分）。</p>
+<p><strong>Why segment_A</strong>: on the same 5-fold purged + embargoed split as the alternative pipeline Row P (<code>gemini_idea/</code>) (2025-07-23 -&gt; 2026-10-16, 90 days per fold, purge 1 + embargo 96 bars), segment_A scores mean - std +0.0287 and pooled $\rho$ +0.0471, ahead of Row P (+0.0196 / +0.0334) and of a 50/50 blend of the two (+0.0266 / +0.0437). The choice uses training-period cross-validation only (table at the end).</p>
+<p><strong>Leakage rules</strong>: features at time $t$ use only bars at $t$ or earlier (backward-looking <code>rolling</code> / <code>ewm</code> / positive <code>shift</code> only; no <code>shift(-k)</code>, <code>center=True</code>, <code>bfill</code>, global scalers or external data). <code>test.csv</code> is used only for its OHLCV inputs, never to compute test-period returns or scores.</p>
+<p>Run time: about 1 hour on 4 CPU cores (most of it is training 25 folds x 3 models x 3 seeds).</p>
 </div>
 </div>
 </div>
-</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=57ddd875">
+</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=81ebd1f1">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
@@ -7826,7 +7828,8 @@ a.anchor-link {
 <div class="highlight hl-ipython3"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">os</span><span class="o">,</span><span class="w"> </span><span class="nn">sys</span><span class="o">,</span><span class="w"> </span><span class="nn">time</span><span class="o">,</span><span class="w"> </span><span class="nn">random</span>
 <span class="n">sys</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">insert</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">abspath</span><span class="p">(</span><span class="s2">"."</span><span class="p">))</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span><span class="o">,</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span><span class="o">,</span><span class="w"> </span><span class="nn">joblib</span>
-<span class="n">random</span><span class="o">.</span><span class="n">seed</span><span class="p">(</span><span class="mi">42</span><span class="p">);</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">seed</span><span class="p">(</span><span class="mi">42</span><span class="p">)</span>                <span class="c1"># 模型种子在 btc_model/fresh_cv.py 中固定为 0、1、2</span>
+<span class="n">SEED</span> <span class="o">=</span> <span class="mi">42</span>
+<span class="n">random</span><span class="o">.</span><span class="n">seed</span><span class="p">(</span><span class="n">SEED</span><span class="p">);</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">seed</span><span class="p">(</span><span class="n">SEED</span><span class="p">)</span>            <span class="c1"># model seeds are fixed to 0, 1, 2 in btc_model/fresh_cv.py</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">btc_model.final_pipeline</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">P</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">IPython.display</span><span class="w"> </span><span class="kn">import</span> <span class="n">Markdown</span><span class="p">,</span> <span class="n">display</span>
 <span class="n">pd</span><span class="o">.</span><span class="n">set_option</span><span class="p">(</span><span class="s2">"display.width"</span><span class="p">,</span> <span class="mi">200</span><span class="p">)</span>
@@ -7852,53 +7855,54 @@ a.anchor-link {
 </div>
 </div>
 </div>
-<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=54017942">
+<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=8102494c">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
 <div class="jp-InputArea jp-Cell-inputArea"><div class="jp-InputPrompt jp-InputArea-prompt">
 </div><div class="jp-RenderedHTMLCommon jp-RenderedMarkdown jp-MarkdownOutput" data-mime-type="text/markdown">
-<h2 id="1.-%E6%95%B0%E6%8D%AE%E4%B8%8E%E5%9B%A0%E5%AD%90">1. 数据与因子<a class="anchor-link" href="#1.-%E6%95%B0%E6%8D%AE%E4%B8%8E%E5%9B%A0%E5%AD%90">¶</a></h2><p>解压 <code>train.csv.zip</code>，与 <code>test.csv</code> 按时间拼接，计算 156 个因子（全部只用当前及之前的 K 线）：</p>
+<h2 id="1.-Data-and-features">1. Data and features<a class="anchor-link" href="#1.-Data-and-features">¶</a></h2><p>Unzip <code>train.csv.zip</code>, concatenate it with <code>test.csv</code> in time order (so the first test bars have a full look-back window), and compute 156 features. Every feature uses only the current bar and earlier bars.</p>
 <table>
 <thead>
 <tr>
-<th>类别</th>
-<th>数量</th>
-<th>内容</th>
+<th>Family</th>
+<th>Count</th>
+<th>Content and rationale</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>基础因子</td>
+<td>Base</td>
 <td>87</td>
-<td>多期收益与滞后收益、已实现 / Parkinson 波动率、K 线形态、成交量与 Amihud 流动性、均线偏离、EMA/MACD、RSI、布林带、高低点距离、自相关 / 偏度 / 峰度、时间编码</td>
+<td>Multi-horizon and lagged returns (momentum / short-term reversal), realised and Parkinson volatility (volatility clustering), candle shape (close position, shadows, body: intrabar order flow), volume and Amihud illiquidity, moving-average deviation, EMA/MACD, RSI, Bollinger bands, distance to recent highs/lows, autocorrelation / skewness / kurtosis, calendar encodings</td>
 </tr>
 <tr>
-<td>多周期 MTF</td>
+<td>Multi-timeframe (MTF)</td>
 <td>27</td>
-<td>1h / 4h / 1d 已完成 K 线的收益、波动率、RSI、振幅、成交量</td>
+<td>Returns, volatility, RSI, range and volume of <em>completed</em> 1h / 4h / 1d bars: slower context the 15-minute bars cannot see</td>
 </tr>
 <tr>
-<td>HMM 状态</td>
+<td>HMM regime</td>
 <td>4</td>
-<td>3 状态高斯 HMM 的因果前向滤波概率（只用 2018-01 → 2024-01 拟合，早于所有验证期）</td>
+<td>Causal forward-filtered probabilities of a 3-state Gaussian HMM (fitted on 2018-01 -&gt; 2024-01 only, before every validation period): low / medium / high volatility regime</td>
 </tr>
 <tr>
-<td>指数平滑 ES</td>
+<td>Exponential smoothing (ES)</td>
 <td>24</td>
-<td>8 个噪声较大的单根因子做 EWM 平滑（半衰期 1 小时 / 4 小时 / 1 天）</td>
+<td>EWM smoothing of 8 noisy single-bar features (half-lives 1 hour / 4 hours / 1 day) to raise their signal-to-noise ratio</td>
 </tr>
 <tr>
-<td>波动率归一 VN</td>
+<td>Volatility-normalised (VN)</td>
 <td>14</td>
-<td>多周期收益、均线偏离、EMA 交叉除以 σ·√w</td>
+<td>Multi-horizon returns, MA deviations and EMA crossovers divided by sigma x sqrt(w), so they are comparable across calm and volatile regimes</td>
 </tr>
 </tbody>
 </table>
+<p>The definition of every feature is listed in <code>README.pdf</code> (appendix).</p>
 </div>
 </div>
 </div>
-</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=2e9084ee">
+</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=474030f7">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
@@ -7921,14 +7925,14 @@ a.anchor-link {
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>data/train.csv 就绪
+<pre>data/train.csv ready
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>特征表 (311054, 160)，训练行 308,173，测试行 2,881
+<pre>feature table (311054, 160); train rows 308,173; test rows 2,881
 {'base': 87, 'full': 118, 'base_esvn': 125, 'all': 156}
 </pre>
 </div>
@@ -7936,21 +7940,21 @@ a.anchor-link {
 </div>
 </div>
 </div>
-<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=f58f7517">
+<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=5cdf8134">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
 <div class="jp-InputArea jp-Cell-inputArea"><div class="jp-InputPrompt jp-InputArea-prompt">
 </div><div class="jp-RenderedHTMLCommon jp-RenderedMarkdown jp-MarkdownOutput" data-mime-type="text/markdown">
-<h2 id="2.-%E9%98%B2%E6%B3%84%E9%9C%B2%E5%AE%A1%E8%AE%A1">2. 防泄露审计<a class="anchor-link" href="#2.-%E9%98%B2%E6%B3%84%E9%9C%B2%E5%AE%A1%E8%AE%A1">¶</a></h2><ul>
-<li><strong>源码静态扫描</strong>：去掉注释与字符串后，禁止出现 <code>shift(-k)</code>、<code>diff(-k)</code>、<code>center=True</code>、<code>bfill</code>、全局缩放器等。仍会报告 <code>.fit()</code>（HMM 在 2024-01 前训练数据上的拟合，参数随后固定）和 <code>fillna(0.0)</code>（HMM 观测在预热期的常数填充），二者都不涉及未来信息。</li>
-<li><strong>未来篡改测试</strong>：在 5 个时点（train 最后一根、test 第一根、test 中段、test 后半起点、倒数第 50 根）把之后的 OHLCV 改成 NaN / 随机噪声 / 直接截断，重新计算全部因子，之前每一行每一列必须<strong>逐位相等</strong>。</li>
-<li><strong>确定性</strong>：同一份数据、同一种子训练两次，比较预测。</li>
+<h2 id="2.-Leakage-audit">2. Leakage audit<a class="anchor-link" href="#2.-Leakage-audit">¶</a></h2><ul>
+<li><strong>Static source scan</strong>: after stripping comments and strings, the feature code must not contain <code>shift(-k)</code>, <code>diff(-k)</code>, <code>center=True</code>, <code>bfill</code>, global scalers and similar patterns. The scan still reports <code>.fit()</code> (the HMM fit on training data before 2024-01, whose parameters are then frozen) and <code>fillna(0.0)</code> (a constant fill of the HMM inputs during warm-up); neither uses future information.</li>
+<li><strong>Future-tampering test</strong>: at 5 cut points (last train bar, first test bar, mid-test, start of the second half of test, 50th bar from the end), replace all later OHLCV with NaN / random noise / nothing (truncate), recompute every feature, and require every earlier row and column to be <strong>bit-identical</strong>.</li>
+<li><strong>Determinism</strong>: train the same model twice on the same data with the same seed and compare the predictions.</li>
 </ul>
 </div>
 </div>
 </div>
-</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=af588eeb">
+</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=173a414e">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
@@ -7962,8 +7966,8 @@ a.anchor-link {
 <span class="n">t</span> <span class="o">=</span> <span class="n">audit</span><span class="p">[</span><span class="s2">"tamper"</span><span class="p">]</span>
 <span class="n">display</span><span class="p">(</span><span class="n">t</span><span class="p">)</span>
 <span class="k">assert</span> <span class="nb">len</span><span class="p">(</span><span class="n">t</span><span class="p">)</span> <span class="o">==</span> <span class="mi">15</span> <span class="ow">and</span> <span class="p">(</span><span class="n">t</span><span class="o">.</span><span class="n">mismatched_cols</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()</span> <span class="ow">and</span> <span class="n">t</span><span class="o">.</span><span class="n">identical</span><span class="o">.</span><span class="n">all</span><span class="p">()</span> <span class="ow">and</span> <span class="n">t</span><span class="o">.</span><span class="n">sensitive</span><span class="o">.</span><span class="n">all</span><span class="p">()</span>
-<span class="k">assert</span> <span class="s2">"es_vn.py: 出现 bfill"</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">audit</span><span class="p">[</span><span class="s2">"static"</span><span class="p">]</span> <span class="ow">and</span> <span class="n">audit</span><span class="p">[</span><span class="s2">"max_diff"</span><span class="p">]</span> <span class="o">&lt;=</span> <span class="mf">1e-12</span>
-<span class="nb">print</span><span class="p">(</span><span class="s2">"防泄露审计通过：15 项篡改测试 mismatched_cols == 0"</span><span class="p">)</span>
+<span class="k">assert</span> <span class="s2">"es_vn.py: found bfill"</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">audit</span><span class="p">[</span><span class="s2">"static"</span><span class="p">]</span> <span class="ow">and</span> <span class="n">audit</span><span class="p">[</span><span class="s2">"max_diff"</span><span class="p">]</span> <span class="o">&lt;=</span> <span class="mf">1e-12</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"Leakage audit passed: all 15 tampering tests have mismatched_cols == 0"</span><span class="p">)</span>
 </pre></div>
 </div>
 </div>
@@ -7976,7 +7980,7 @@ a.anchor-link {
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>静态扫描： ['features.py: 出现 .fit()（特征阶段不应拟合任何东西）', 'features.py: 出现 fillna（不允许任何填充，NaN 留给模型处理）']
+<pre>static scan: ['features.py: found .fit() (nothing should be fitted at the feature stage)', 'features.py: found fillna (no filling allowed; NaN is left to the model)']
 </pre>
 </div>
 </div>
@@ -8088,7 +8092,7 @@ a.anchor-link {
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>确定性：两次训练最大绝对差 2.8e-17（≤ 1e-12：True）
+<pre>determinism: max abs difference between two runs 2.8e-17 (&lt;= 1e-12: True)
 </pre>
 </div>
 </div>
@@ -8281,62 +8285,63 @@ a.anchor-link {
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>防泄露审计通过：15 项篡改测试 mismatched_cols == 0
+<pre>Leakage audit passed: all 15 tampering tests have mismatched_cols == 0
 </pre>
 </div>
 </div>
 </div>
 </div>
 </div>
-<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=97f4168f">
+<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=2814b4b8">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
 <div class="jp-InputArea jp-Cell-inputArea"><div class="jp-InputPrompt jp-InputArea-prompt">
 </div><div class="jp-RenderedHTMLCommon jp-RenderedMarkdown jp-MarkdownOutput" data-mime-type="text/markdown">
-<h2 id="3.-%E8%AE%AD%E7%BB%83%EF%BC%9A24-%E4%B8%AA-30-%E5%A4%A9%E9%AA%8C%E8%AF%81%E6%8A%98-+-%E6%B5%8B%E8%AF%95%E6%8A%98%EF%BC%88%E7%BA%A6-1-%E5%B0%8F%E6%97%B6%EF%BC%89">3. 训练：24 个 30 天验证折 + 测试折（约 1 小时）<a class="anchor-link" href="#3.-%E8%AE%AD%E7%BB%83%EF%BC%9A24-%E4%B8%AA-30-%E5%A4%A9%E9%AA%8C%E8%AF%81%E6%8A%98-+-%E6%B5%8B%E8%AF%95%E6%8A%98%EF%BC%88%E7%BA%A6-1-%E5%B0%8F%E6%97%B6%EF%BC%89">¶</a></h2><p>每折训练截至该折开始前 1 小时（与测试期一致：模型训练到测试开始、预测之后 30 天）。样本按时间衰减加权（半衰期 365 天）。</p>
+<h2 id="3.-Training:-24-validation-folds-of-30-days-+-the-test-fold-(about-1-hour)">3. Training: 24 validation folds of 30 days + the test fold (about 1 hour)<a class="anchor-link" href="#3.-Training:-24-validation-folds-of-30-days-+-the-test-fold-(about-1-hour)">¶</a></h2><p>The test period is 30 days and the final model is trained up to the start of the test period, so validation mimics this exactly: each 30-day fold trains on data up to 1 hour before the fold starts (freshness-aligned walk-forward validation). Training starts in 2018; samples are weighted by age (exponential decay, half-life 365 days) because recent market behaviour is more relevant.</p>
 <table>
 <thead>
 <tr>
-<th>模型</th>
-<th>算法</th>
-<th>因子</th>
-<th>目标</th>
-<th>主要参数</th>
-<th>种子</th>
+<th>Model</th>
+<th>Algorithm</th>
+<th>Features</th>
+<th>Target</th>
+<th>Main hyperparameters</th>
+<th>Seeds</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td><code>lgb_esvn</code></td>
 <td>LightGBM</td>
-<td>基础 + ES/VN = 125</td>
-<td><code>Target/σ</code>（截到 ±10）</td>
-<td>Huber, lr 0.03, 31 叶, 200 轮, min_data_in_leaf 500</td>
+<td>base + ES/VN = 125</td>
+<td><code>Target / sigma</code> (clipped to +-10)</td>
+<td>Huber loss, lr 0.03, 31 leaves, 200 rounds, min_data_in_leaf 500, feature_fraction 0.7, bagging 0.7, L2 10</td>
 <td>0, 1, 2</td>
 </tr>
 <tr>
 <td><code>cat_full</code></td>
 <td>CatBoost</td>
-<td>基础 + MTF + HMM = 118</td>
-<td>原始 <code>Target</code></td>
-<td>Huber, lr 0.05, 深度 6, 400 轮</td>
+<td>base + MTF + HMM = 118</td>
+<td>raw <code>Target</code></td>
+<td>Huber loss, lr 0.05, depth 6, 400 rounds, L2 10</td>
 <td>0, 1, 2</td>
 </tr>
 <tr>
 <td><code>cat_esvn</code></td>
 <td>CatBoost</td>
-<td>全部 156</td>
-<td><code>Target/σ</code></td>
-<td>同上</td>
+<td>all 156</td>
+<td><code>Target / sigma</code></td>
+<td>same as <code>cat_full</code></td>
 <td>0, 1, 2</td>
 </tr>
 </tbody>
 </table>
+<p>The targets are divided by their own standard deviation before training, so Huber delta = 1 means one standard deviation (robust to extreme returns). Gradient-boosted trees were chosen because they handle 156 heterogeneous, non-linearly interacting features without scaling; the three members differ in algorithm, feature set and target, which makes their errors less correlated.</p>
 </div>
 </div>
 </div>
-</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=aa8c6091">
+</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=a5a82106">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
@@ -8345,7 +8350,7 @@ a.anchor-link {
 <div class="jp-CodeMirrorEditor jp-Editor jp-InputArea-editor" data-type="inline">
 <div class="cm-editor cm-s-jupyter">
 <div class="highlight hl-ipython3"><pre><span></span><span class="n">P</span><span class="o">.</span><span class="n">train_folds</span><span class="p">(</span><span class="n">d</span><span class="p">,</span> <span class="n">sets</span><span class="p">)</span>
-<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"训练完成，累计 </span><span class="si">{</span><span class="p">(</span><span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">T0</span><span class="p">)</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">60</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2"> 分钟"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"training done, </span><span class="si">{</span><span class="p">(</span><span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">T0</span><span class="p">)</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">60</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2"> minutes elapsed"</span><span class="p">)</span>
 </pre></div>
 </div>
 </div>
@@ -8358,560 +8363,560 @@ a.anchor-link {
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold  0 2024-10-26 lgb_esvn    age0 σ¹ pearson=+0.0451 (19s)
+<pre>  fold  0 2024-10-26 lgb_esvn    age0 σ¹ pearson=+0.0451 (22s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold  0 2024-10-26 cat_full    age0 σ¹ pearson=+0.0693 (40s)
+<pre>  fold  0 2024-10-26 cat_full    age0 σ¹ pearson=+0.0693 (49s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold  0 2024-10-26 cat_esvn    age0 σ¹ pearson=+0.0581 (53s)
+<pre>  fold  0 2024-10-26 cat_esvn    age0 σ¹ pearson=+0.0581 (66s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 0 完成，累计 112s
+<pre>  fold 0 done, 136s elapsed
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold  1 2024-11-25 lgb_esvn    age0 σ¹ pearson=+0.0346 (18s)
+<pre>  fold  1 2024-11-25 lgb_esvn    age0 σ¹ pearson=+0.0346 (21s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold  1 2024-11-25 cat_full    age0 σ¹ pearson=+0.0822 (41s)
+<pre>  fold  1 2024-11-25 cat_full    age0 σ¹ pearson=+0.0822 (49s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold  1 2024-11-25 cat_esvn    age0 σ¹ pearson=+0.0720 (54s)
+<pre>  fold  1 2024-11-25 cat_esvn    age0 σ¹ pearson=+0.0720 (63s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 1 完成，累计 225s
+<pre>  fold 1 done, 270s elapsed
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold  2 2024-12-25 lgb_esvn    age0 σ¹ pearson=+0.0684 (19s)
+<pre>  fold  2 2024-12-25 lgb_esvn    age0 σ¹ pearson=+0.0684 (22s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold  2 2024-12-25 cat_full    age0 σ¹ pearson=+0.0861 (42s)
+<pre>  fold  2 2024-12-25 cat_full    age0 σ¹ pearson=+0.0861 (51s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold  2 2024-12-25 cat_esvn    age0 σ¹ pearson=+0.0651 (55s)
+<pre>  fold  2 2024-12-25 cat_esvn    age0 σ¹ pearson=+0.0651 (66s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 2 完成，累计 341s
+<pre>  fold 2 done, 409s elapsed
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold  3 2025-01-24 lgb_esvn    age0 σ¹ pearson=+0.0182 (19s)
+<pre>  fold  3 2025-01-24 lgb_esvn    age0 σ¹ pearson=+0.0182 (22s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold  3 2025-01-24 cat_full    age0 σ¹ pearson=-0.0021 (43s)
+<pre>  fold  3 2025-01-24 cat_full    age0 σ¹ pearson=-0.0021 (49s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold  3 2025-01-24 cat_esvn    age0 σ¹ pearson=+0.0170 (56s)
+<pre>  fold  3 2025-01-24 cat_esvn    age0 σ¹ pearson=+0.0170 (67s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 3 完成，累计 459s
+<pre>  fold 3 done, 547s elapsed
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold  4 2025-02-23 lgb_esvn    age0 σ¹ pearson=+0.0434 (19s)
+<pre>  fold  4 2025-02-23 lgb_esvn    age0 σ¹ pearson=+0.0434 (23s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold  4 2025-02-23 cat_full    age0 σ¹ pearson=+0.0295 (44s)
+<pre>  fold  4 2025-02-23 cat_full    age0 σ¹ pearson=+0.0295 (51s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold  4 2025-02-23 cat_esvn    age0 σ¹ pearson=+0.0374 (55s)
+<pre>  fold  4 2025-02-23 cat_esvn    age0 σ¹ pearson=+0.0374 (62s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 4 完成，累计 577s
+<pre>  fold 4 done, 683s elapsed
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold  5 2025-03-25 lgb_esvn    age0 σ¹ pearson=+0.0447 (19s)
+<pre>  fold  5 2025-03-25 lgb_esvn    age0 σ¹ pearson=+0.0447 (21s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold  5 2025-03-25 cat_full    age0 σ¹ pearson=+0.0551 (42s)
+<pre>  fold  5 2025-03-25 cat_full    age0 σ¹ pearson=+0.0551 (51s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold  5 2025-03-25 cat_esvn    age0 σ¹ pearson=+0.0737 (54s)
+<pre>  fold  5 2025-03-25 cat_esvn    age0 σ¹ pearson=+0.0737 (65s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 5 完成，累计 692s
+<pre>  fold 5 done, 821s elapsed
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold  6 2025-04-24 lgb_esvn    age0 σ¹ pearson=+0.0251 (19s)
+<pre>  fold  6 2025-04-24 lgb_esvn    age0 σ¹ pearson=+0.0251 (23s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold  6 2025-04-24 cat_full    age0 σ¹ pearson=+0.0308 (42s)
+<pre>  fold  6 2025-04-24 cat_full    age0 σ¹ pearson=+0.0308 (51s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold  6 2025-04-24 cat_esvn    age0 σ¹ pearson=+0.0384 (52s)
+<pre>  fold  6 2025-04-24 cat_esvn    age0 σ¹ pearson=+0.0384 (66s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 6 完成，累计 805s
+<pre>  fold 6 done, 960s elapsed
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold  7 2025-05-24 lgb_esvn    age0 σ¹ pearson=+0.0290 (18s)
+<pre>  fold  7 2025-05-24 lgb_esvn    age0 σ¹ pearson=+0.0290 (22s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold  7 2025-05-24 cat_full    age0 σ¹ pearson=+0.0151 (42s)
+<pre>  fold  7 2025-05-24 cat_full    age0 σ¹ pearson=+0.0151 (54s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold  7 2025-05-24 cat_esvn    age0 σ¹ pearson=+0.0263 (54s)
+<pre>  fold  7 2025-05-24 cat_esvn    age0 σ¹ pearson=+0.0263 (69s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 7 完成，累计 918s
+<pre>  fold 7 done, 1105s elapsed
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold  8 2025-06-23 lgb_esvn    age0 σ¹ pearson=+0.0446 (18s)
+<pre>  fold  8 2025-06-23 lgb_esvn    age0 σ¹ pearson=+0.0446 (25s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold  8 2025-06-23 cat_full    age0 σ¹ pearson=+0.0109 (42s)
+<pre>  fold  8 2025-06-23 cat_full    age0 σ¹ pearson=+0.0109 (54s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold  8 2025-06-23 cat_esvn    age0 σ¹ pearson=+0.0356 (54s)
+<pre>  fold  8 2025-06-23 cat_esvn    age0 σ¹ pearson=+0.0356 (70s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 8 完成，累计 1033s
+<pre>  fold 8 done, 1254s elapsed
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold  9 2025-07-23 lgb_esvn    age0 σ¹ pearson=+0.0582 (20s)
+<pre>  fold  9 2025-07-23 lgb_esvn    age0 σ¹ pearson=+0.0582 (23s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold  9 2025-07-23 cat_full    age0 σ¹ pearson=+0.0810 (44s)
+<pre>  fold  9 2025-07-23 cat_full    age0 σ¹ pearson=+0.0810 (54s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold  9 2025-07-23 cat_esvn    age0 σ¹ pearson=+0.0445 (57s)
+<pre>  fold  9 2025-07-23 cat_esvn    age0 σ¹ pearson=+0.0445 (68s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 9 完成，累计 1153s
+<pre>  fold 9 done, 1399s elapsed
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 10 2025-08-22 lgb_esvn    age0 σ¹ pearson=+0.0487 (19s)
+<pre>  fold 10 2025-08-22 lgb_esvn    age0 σ¹ pearson=+0.0487 (23s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 10 2025-08-22 cat_full    age0 σ¹ pearson=+0.0714 (45s)
+<pre>  fold 10 2025-08-22 cat_full    age0 σ¹ pearson=+0.0714 (57s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 10 2025-08-22 cat_esvn    age0 σ¹ pearson=+0.0531 (57s)
+<pre>  fold 10 2025-08-22 cat_esvn    age0 σ¹ pearson=+0.0531 (71s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 10 完成，累计 1275s
+<pre>  fold 10 done, 1550s elapsed
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 11 2025-09-21 lgb_esvn    age0 σ¹ pearson=+0.0720 (19s)
+<pre>  fold 11 2025-09-21 lgb_esvn    age0 σ¹ pearson=+0.0720 (24s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 11 2025-09-21 cat_full    age0 σ¹ pearson=+0.1180 (45s)
+<pre>  fold 11 2025-09-21 cat_full    age0 σ¹ pearson=+0.1180 (54s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 11 2025-09-21 cat_esvn    age0 σ¹ pearson=+0.1031 (62s)
+<pre>  fold 11 2025-09-21 cat_esvn    age0 σ¹ pearson=+0.1031 (70s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 11 完成，累计 1402s
+<pre>  fold 11 done, 1698s elapsed
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 12 2025-10-21 lgb_esvn    age0 σ¹ pearson=+0.0352 (20s)
+<pre>  fold 12 2025-10-21 lgb_esvn    age0 σ¹ pearson=+0.0352 (24s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 12 2025-10-21 cat_full    age0 σ¹ pearson=+0.0226 (46s)
+<pre>  fold 12 2025-10-21 cat_full    age0 σ¹ pearson=+0.0226 (56s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 12 2025-10-21 cat_esvn    age0 σ¹ pearson=+0.0190 (62s)
+<pre>  fold 12 2025-10-21 cat_esvn    age0 σ¹ pearson=+0.0190 (73s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 12 完成，累计 1529s
+<pre>  fold 12 done, 1850s elapsed
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 13 2025-11-20 lgb_esvn    age0 σ¹ pearson=+0.0157 (21s)
+<pre>  fold 13 2025-11-20 lgb_esvn    age0 σ¹ pearson=+0.0157 (24s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 13 2025-11-20 cat_full    age0 σ¹ pearson=+0.0440 (43s)
+<pre>  fold 13 2025-11-20 cat_full    age0 σ¹ pearson=+0.0440 (54s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 13 2025-11-20 cat_esvn    age0 σ¹ pearson=+0.0373 (59s)
+<pre>  fold 13 2025-11-20 cat_esvn    age0 σ¹ pearson=+0.0373 (69s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 13 完成，累计 1652s
+<pre>  fold 13 done, 1996s elapsed
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 14 2025-12-20 lgb_esvn    age0 σ¹ pearson=+0.0402 (20s)
+<pre>  fold 14 2025-12-20 lgb_esvn    age0 σ¹ pearson=+0.0402 (23s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 14 2025-12-20 cat_full    age0 σ¹ pearson=+0.0690 (45s)
+<pre>  fold 14 2025-12-20 cat_full    age0 σ¹ pearson=+0.0690 (52s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 14 2025-12-20 cat_esvn    age0 σ¹ pearson=+0.0430 (57s)
+<pre>  fold 14 2025-12-20 cat_esvn    age0 σ¹ pearson=+0.0430 (65s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 14 完成，累计 1773s
+<pre>  fold 14 done, 2136s elapsed
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 15 2026-01-19 lgb_esvn    age0 σ¹ pearson=+0.0399 (21s)
+<pre>  fold 15 2026-01-19 lgb_esvn    age0 σ¹ pearson=+0.0399 (22s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 15 2026-01-19 cat_full    age0 σ¹ pearson=+0.0645 (45s)
+<pre>  fold 15 2026-01-19 cat_full    age0 σ¹ pearson=+0.0645 (53s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 15 2026-01-19 cat_esvn    age0 σ¹ pearson=+0.0697 (61s)
+<pre>  fold 15 2026-01-19 cat_esvn    age0 σ¹ pearson=+0.0697 (68s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 15 完成，累计 1899s
+<pre>  fold 15 done, 2280s elapsed
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 16 2026-02-18 lgb_esvn    age0 σ¹ pearson=+0.0418 (21s)
+<pre>  fold 16 2026-02-18 lgb_esvn    age0 σ¹ pearson=+0.0418 (22s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 16 2026-02-18 cat_full    age0 σ¹ pearson=+0.0714 (45s)
+<pre>  fold 16 2026-02-18 cat_full    age0 σ¹ pearson=+0.0714 (51s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 16 2026-02-18 cat_esvn    age0 σ¹ pearson=+0.0614 (61s)
+<pre>  fold 16 2026-02-18 cat_esvn    age0 σ¹ pearson=+0.0614 (67s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 16 完成，累计 2027s
+<pre>  fold 16 done, 2420s elapsed
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 17 2026-03-20 lgb_esvn    age0 σ¹ pearson=+0.0530 (20s)
+<pre>  fold 17 2026-03-20 lgb_esvn    age0 σ¹ pearson=+0.0530 (23s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 17 2026-03-20 cat_full    age0 σ¹ pearson=+0.0635 (46s)
+<pre>  fold 17 2026-03-20 cat_full    age0 σ¹ pearson=+0.0635 (54s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 17 2026-03-20 cat_esvn    age0 σ¹ pearson=+0.0679 (61s)
+<pre>  fold 17 2026-03-20 cat_esvn    age0 σ¹ pearson=+0.0679 (71s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 17 完成，累计 2154s
+<pre>  fold 17 done, 2568s elapsed
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 18 2026-04-19 lgb_esvn    age0 σ¹ pearson=+0.0151 (22s)
+<pre>  fold 18 2026-04-19 lgb_esvn    age0 σ¹ pearson=+0.0151 (24s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 18 2026-04-19 cat_full    age0 σ¹ pearson=+0.0145 (47s)
+<pre>  fold 18 2026-04-19 cat_full    age0 σ¹ pearson=+0.0145 (55s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 18 2026-04-19 cat_esvn    age0 σ¹ pearson=+0.0232 (67s)
+<pre>  fold 18 2026-04-19 cat_esvn    age0 σ¹ pearson=+0.0232 (71s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 18 完成，累计 2290s
+<pre>  fold 18 done, 2717s elapsed
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 19 2026-05-19 lgb_esvn    age0 σ¹ pearson=-0.0012 (22s)
+<pre>  fold 19 2026-05-19 lgb_esvn    age0 σ¹ pearson=-0.0012 (24s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 19 2026-05-19 cat_full    age0 σ¹ pearson=+0.0098 (50s)
+<pre>  fold 19 2026-05-19 cat_full    age0 σ¹ pearson=+0.0098 (53s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 19 2026-05-19 cat_esvn    age0 σ¹ pearson=-0.0070 (65s)
+<pre>  fold 19 2026-05-19 cat_esvn    age0 σ¹ pearson=-0.0070 (68s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 19 完成，累计 2427s
+<pre>  fold 19 done, 2862s elapsed
 </pre>
 </div>
 </div>
@@ -8925,162 +8930,163 @@ a.anchor-link {
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 20 2026-06-18 cat_full    age0 σ¹ pearson=+0.0941 (50s)
+<pre>  fold 20 2026-06-18 cat_full    age0 σ¹ pearson=+0.0941 (55s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 20 2026-06-18 cat_esvn    age0 σ¹ pearson=+0.0331 (60s)
+<pre>  fold 20 2026-06-18 cat_esvn    age0 σ¹ pearson=+0.0331 (68s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 20 完成，累计 2561s
+<pre>  fold 20 done, 3007s elapsed
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 21 2026-07-18 lgb_esvn    age0 σ¹ pearson=+0.0102 (21s)
+<pre>  fold 21 2026-07-18 lgb_esvn    age0 σ¹ pearson=+0.0102 (24s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 21 2026-07-18 cat_full    age0 σ¹ pearson=-0.0099 (49s)
+<pre>  fold 21 2026-07-18 cat_full    age0 σ¹ pearson=-0.0099 (54s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 21 2026-07-18 cat_esvn    age0 σ¹ pearson=-0.0127 (65s)
+<pre>  fold 21 2026-07-18 cat_esvn    age0 σ¹ pearson=-0.0127 (72s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 21 完成，累计 2696s
+<pre>  fold 21 done, 3157s elapsed
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 22 2026-08-17 lgb_esvn    age0 σ¹ pearson=+0.0520 (22s)
+<pre>  fold 22 2026-08-17 lgb_esvn    age0 σ¹ pearson=+0.0520 (23s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 22 2026-08-17 cat_full    age0 σ¹ pearson=+0.0396 (50s)
+<pre>  fold 22 2026-08-17 cat_full    age0 σ¹ pearson=+0.0396 (55s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 22 2026-08-17 cat_esvn    age0 σ¹ pearson=+0.0539 (61s)
+<pre>  fold 22 2026-08-17 cat_esvn    age0 σ¹ pearson=+0.0539 (70s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 22 完成，累计 2829s
+<pre>  fold 22 done, 3305s elapsed
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 23 2026-09-16 lgb_esvn    age0 σ¹ pearson=-0.0037 (21s)
+<pre>  fold 23 2026-09-16 lgb_esvn    age0 σ¹ pearson=-0.0037 (23s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 23 2026-09-16 cat_full    age0 σ¹ pearson=+0.0113 (49s)
+<pre>  fold 23 2026-09-16 cat_full    age0 σ¹ pearson=+0.0113 (54s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 23 2026-09-16 cat_esvn    age0 σ¹ pearson=+0.0238 (65s)
+<pre>  fold 23 2026-09-16 cat_esvn    age0 σ¹ pearson=+0.0238 (72s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 23 完成，累计 2964s
+<pre>  fold 23 done, 3454s elapsed
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 24 2026-10-16 lgb_esvn    age0 σ¹ pearson=test (21s)
+<pre>  fold 24 2026-10-16 lgb_esvn    age0 σ¹ pearson=test (24s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 24 2026-10-16 cat_full    age0 σ¹ pearson=test (49s)
+<pre>  fold 24 2026-10-16 cat_full    age0 σ¹ pearson=test (58s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 24 2026-10-16 cat_esvn    age0 σ¹ pearson=test (65s)
+<pre>  fold 24 2026-10-16 cat_esvn    age0 σ¹ pearson=test (71s)
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>  fold 24 完成，累计 3098s
+<pre>  fold 24 done, 3607s elapsed
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>训练完成，累计 52.5 分钟
+<pre>training done, 61.1 minutes elapsed
 </pre>
 </div>
 </div>
 </div>
 </div>
 </div>
-<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=2b130883">
+<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=ddeaa402">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
 <div class="jp-InputArea jp-Cell-inputArea"><div class="jp-InputPrompt jp-InputArea-prompt">
 </div><div class="jp-RenderedHTMLCommon jp-RenderedMarkdown jp-MarkdownOutput" data-mime-type="text/markdown">
-<h2 id="4.-%E5%90%8E%E5%A4%84%E7%90%86%E4%B8%8E%E9%AA%8C%E8%AF%81%E7%BB%93%E6%9E%9C">4. 后处理与验证结果<a class="anchor-link" href="#4.-%E5%90%8E%E5%A4%84%E7%90%86%E4%B8%8E%E9%AA%8C%E8%AF%81%E7%BB%93%E6%9E%9C">¶</a></h2><p>配置在原始开发中按第 0–17 折选定后锁定（<code>results/postproc_selected.json</code>、<code>results/segment_selected.json</code>），这里不再搜索：</p>
+<h2 id="4.-Post-processing-and-validation-results">4. Post-processing and validation results<a class="anchor-link" href="#4.-Post-processing-and-validation-results">¶</a></h2><p>The configuration was selected on folds 0-17 during development and then locked (<code>results/postproc_selected.json</code>, <code>results/segment_selected.json</code>); nothing is searched here.</p>
 <ol>
-<li>每个模型的 z 预测除以<strong>上一个窗口</strong>预测的标准差（因果；第一个窗口用自身）；三模型等权平均后再做一次同样的标准化；</li>
-<li>乘 <code>min(Parkinson σ, 2 × 过去 30 天中位数)^3</code>——高波动时段可预测的绝对收益更大，截顶防止极端时段独占权重；</li>
-<li>周末权重（walk-forward）：第 k 折只用第 0..k−1 折估计"周末 Pearson ÷ 整体 Pearson"，<code>w = clip(1 + (r − 1), 0.5, 2)</code>；前 6 折为 1，测试折用全部 24 折。</li>
+<li>Each model's z-prediction is divided by the standard deviation of its predictions in the <strong>previous</strong> window (causal; the first window uses its own). The three models are averaged with equal weights, then normalised the same way again.</li>
+<li>Multiply by <code>min(Parkinson sigma, 2 x trailing 30-day median)^3</code>. The absolute predictable return is larger in volatile periods, and Pearson rewards putting the prediction magnitude there; the cap stops a few extreme periods from taking all the weight.</li>
+<li>Weekend weight (walk-forward): fold k estimates "weekend Pearson / overall Pearson" from folds 0..k-1 only and uses <code>w = clip(1 + (r - 1), 0.5, 2)</code>; the first 6 folds use 1, the test fold uses all 24 folds.</li>
 </ol>
+<p>Folds 6-17 are the selection set and folds 18-23 the confirmation set (never used for any choice).</p>
 </div>
 </div>
 </div>
-</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=12fa75dc">
+</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=d81e80ed">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
@@ -9110,22 +9116,22 @@ a.anchor-link {
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedHTMLCommon jp-RenderedMarkdown jp-OutputArea-output" data-mime-type="text/markdown" tabindex="0">
-<h1 id="segment_A%EF%BC%88%E6%9C%80%E7%BB%88%E6%96%B9%E6%A1%88%EF%BC%89%E2%80%94%E2%80%94-24-%C3%97-30-%E5%A4%A9%E6%96%B0%E9%B2%9C%E5%BA%A6%E5%AF%B9%E9%BD%90%E9%AA%8C%E8%AF%81">segment_A（最终方案）—— 24 × 30 天新鲜度对齐验证<a class="anchor-link" href="#segment_A%EF%BC%88%E6%9C%80%E7%BB%88%E6%96%B9%E6%A1%88%EF%BC%89%E2%80%94%E2%80%94-24-%C3%97-30-%E5%A4%A9%E6%96%B0%E9%B2%9C%E5%BA%A6%E5%AF%B9%E9%BD%90%E9%AA%8C%E8%AF%81">¶</a></h1><p>每折训练截至该折开始前 1 小时；第 6–17 折为原设计的选择集，第 18–23 折为确认集。</p>
+<h1 id="segment_A-(final-model)----24-x-30-day-freshness-aligned-validation">segment_A (final model) -- 24 x 30-day freshness-aligned validation<a class="anchor-link" href="#segment_A-(final-model)----24-x-30-day-freshness-aligned-validation">¶</a></h1><p>Each fold trains on data up to 1 hour before the fold starts; folds 6-17 are the selection set, folds 18-23 the confirmation set.</p>
 <table>
 <thead>
 <tr>
-<th>阶段</th>
-<th>第 6–17 折均值</th>
-<th>标准差</th>
-<th>均值−标准差</th>
-<th>第 18–23 折均值</th>
-<th>全 24 折均值</th>
-<th>正折</th>
+<th>Stage</th>
+<th>Folds 6-17 mean</th>
+<th>Std</th>
+<th>Mean - std</th>
+<th>Folds 18-23 mean</th>
+<th>All 24 folds mean</th>
+<th>Positive folds</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>z 空间</td>
+<td>z-space (equal-weight blend)</td>
 <td>+0.0449</td>
 <td>0.0195</td>
 <td>+0.0254</td>
@@ -9134,7 +9140,7 @@ a.anchor-link {
 <td>24/24</td>
 </tr>
 <tr>
-<td>× σ^p</td>
+<td>x sigma^p</td>
 <td>+0.0576</td>
 <td>0.0183</td>
 <td>+0.0393</td>
@@ -9143,7 +9149,7 @@ a.anchor-link {
 <td>23/24</td>
 </tr>
 <tr>
-<td>最终（+周末权重）</td>
+<td>final (+ weekend weights)</td>
 <td>+0.0587</td>
 <td>0.0174</td>
 <td>+0.0414</td>
@@ -9153,19 +9159,19 @@ a.anchor-link {
 </tr>
 </tbody>
 </table>
-<p>逐折（最终）：F0 +0.0625，F1 +0.0922，F2 +0.0852，F3 +0.0050，F4 +0.0460，F5 +0.0827，F6 +0.0277，F7 +0.0379，F8 +0.0441，F9 +0.0783，F10 +0.0786，F11 +0.0852，F12 +0.0412，F13 +0.0535，F14 +0.0643，F15 +0.0625，F16 +0.0710，F17 +0.0606，F18 +0.0159，F19 +0.0039，F20 +0.0649，F21 -0.0027，F22 +0.0613，F23 +0.0286</p>
-<p>测试折周末权重：周末 ×1.776，工作日 ×0.892</p>
-<p>与 Row P 在同一套 5 × 90 天切分上的对比见 <code>results/final_cv_comparison.md</code>。</p>
-<h2 id="%E9%98%B2%E6%B3%84%E9%9C%B2%E5%AE%A1%E8%AE%A1">防泄露审计<a class="anchor-link" href="#%E9%98%B2%E6%B3%84%E9%9C%B2%E5%AE%A1%E8%AE%A1">¶</a></h2><ul>
-<li>未来篡改测试 15 项：mismatched_cols 全为 0 = True，逐位一致 = True，测试灵敏 = True</li>
-<li>静态扫描：features.py: 出现 .fit()（特征阶段不应拟合任何东西）；features.py: 出现 fillna（不允许任何填充，NaN 留给模型处理）（<code>.fit()</code> 为 HMM 在 2024-01 前训练数据上的拟合，<code>fillna(0.0)</code> 为 HMM 观测预热期的常数填充）</li>
-<li>确定性：两次训练最大绝对差 2.8e-17</li>
+<p>Per fold (final): F0 +0.0625, F1 +0.0922, F2 +0.0852, F3 +0.0050, F4 +0.0460, F5 +0.0827, F6 +0.0277, F7 +0.0379, F8 +0.0441, F9 +0.0783, F10 +0.0786, F11 +0.0852, F12 +0.0412, F13 +0.0535, F14 +0.0643, F15 +0.0625, F16 +0.0710, F17 +0.0606, F18 +0.0159, F19 +0.0039, F20 +0.0649, F21 -0.0027, F22 +0.0613, F23 +0.0286</p>
+<p>Weekend weights used for the test fold: weekend x1.776, weekday x0.892</p>
+<p>The comparison with Row P on the same 5 x 90-day split is in <code>results/final_cv_comparison.md</code>.</p>
+<h2 id="Leakage-audit">Leakage audit<a class="anchor-link" href="#Leakage-audit">¶</a></h2><ul>
+<li>Future-tampering tests (15): all mismatched_cols == 0 = True, bit-identical = True, test is sensitive = True</li>
+<li>Static scan: features.py: found .fit() (nothing should be fitted at the feature stage); features.py: found fillna (no filling allowed; NaN is left to the model) (<code>.fit()</code> is the HMM fit on training data before 2024-01; <code>fillna(0.0)</code> is a constant fill of the HMM inputs during warm-up)</li>
+<li>Determinism: max abs difference between two training runs 2.8e-17</li>
 </ul>
 </div>
 </div>
 </div>
 </div>
-</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=9258fc43">
+</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=c6c5a857">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
@@ -9174,7 +9180,7 @@ a.anchor-link {
 <div class="jp-CodeMirrorEditor jp-Editor jp-InputArea-editor" data-type="inline">
 <div class="cm-editor cm-s-jupyter">
 <div class="highlight hl-ipython3"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">matplotlib.pyplot</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">plt</span>
-<span class="n">s</span> <span class="o">=</span> <span class="n">res</span><span class="p">[</span><span class="s2">"rho"</span><span class="p">][</span><span class="s2">"最终（+周末权重）"</span><span class="p">]</span>
+<span class="n">s</span> <span class="o">=</span> <span class="n">res</span><span class="p">[</span><span class="s2">"rho"</span><span class="p">][</span><span class="n">P</span><span class="o">.</span><span class="n">FINAL</span><span class="p">]</span>
 <span class="n">colors</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"#9c9c9c"</span><span class="p">]</span> <span class="o">*</span> <span class="mi">6</span> <span class="o">+</span> <span class="p">[</span><span class="s2">"#257de0"</span><span class="p">]</span> <span class="o">*</span> <span class="mi">12</span> <span class="o">+</span> <span class="p">[</span><span class="s2">"#f47230"</span><span class="p">]</span> <span class="o">*</span> <span class="mi">6</span>
 <span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">(</span><span class="n">figsize</span><span class="o">=</span><span class="p">(</span><span class="mi">10</span><span class="p">,</span> <span class="mf">3.4</span><span class="p">),</span> <span class="n">dpi</span><span class="o">=</span><span class="mi">110</span><span class="p">)</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">bar</span><span class="p">(</span><span class="n">s</span><span class="o">.</span><span class="n">index</span><span class="p">,</span> <span class="n">s</span><span class="o">.</span><span class="n">values</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">colors</span><span class="p">,</span> <span class="n">width</span><span class="o">=</span><span class="mf">0.7</span><span class="p">)</span>
@@ -9200,17 +9206,17 @@ a.anchor-link {
 </div>
 </div>
 </div>
-<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=414d4241">
+<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=ca65dac8">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
 <div class="jp-InputArea jp-Cell-inputArea"><div class="jp-InputPrompt jp-InputArea-prompt">
 </div><div class="jp-RenderedHTMLCommon jp-RenderedMarkdown jp-MarkdownOutput" data-mime-type="text/markdown">
-<h2 id="5.-%E4%BA%A4%E4%BB%98%E7%89%A9%EF%BC%9Asubmission.csv-%E4%B8%8E-model.pkl">5. 交付物：submission.csv 与 model.pkl<a class="anchor-link" href="#5.-%E4%BA%A4%E4%BB%98%E7%89%A9%EF%BC%9Asubmission.csv-%E4%B8%8E-model.pkl">¶</a></h2>
+<h2 id="5.-Deliverables:-submission.csv-and-model.pkl">5. Deliverables: submission.csv and model.pkl<a class="anchor-link" href="#5.-Deliverables:-submission.csv-and-model.pkl">¶</a></h2><p>The test-fold models (trained on all data up to the start of the test period) predict the 2,881 test bars; the same locked post-processing is applied. The predictions are rescaled by a constant taken from fold 23 (this does not change Pearson).</p>
 </div>
 </div>
 </div>
-</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=cc750841">
+</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=186ea3f1">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
@@ -9221,16 +9227,16 @@ a.anchor-link {
 <div class="highlight hl-ipython3"><pre><span></span><span class="n">sub</span> <span class="o">=</span> <span class="n">P</span><span class="o">.</span><span class="n">write_deliverables</span><span class="p">(</span><span class="n">res</span><span class="p">,</span> <span class="n">d</span><span class="p">)</span>
 <span class="n">sample</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">read_csv</span><span class="p">(</span><span class="s2">"sample_submission.csv"</span><span class="p">)</span>
 <span class="n">checks</span> <span class="o">=</span> <span class="p">{</span>
-    <span class="s2">"行数 = 2,881"</span><span class="p">:</span> <span class="nb">len</span><span class="p">(</span><span class="n">sub</span><span class="p">)</span> <span class="o">==</span> <span class="mi">2881</span><span class="p">,</span>
-    <span class="s2">"列名与 sample 一致"</span><span class="p">:</span> <span class="nb">list</span><span class="p">(</span><span class="n">sub</span><span class="o">.</span><span class="n">columns</span><span class="p">)</span> <span class="o">==</span> <span class="nb">list</span><span class="p">(</span><span class="n">sample</span><span class="o">.</span><span class="n">columns</span><span class="p">),</span>
-    <span class="s2">"时间戳与 sample 一致"</span><span class="p">:</span> <span class="nb">bool</span><span class="p">((</span><span class="n">sub</span><span class="o">.</span><span class="n">Timestamp</span> <span class="o">==</span> <span class="n">sample</span><span class="o">.</span><span class="n">Timestamp</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()),</span>
-    <span class="s2">"无 NaN / Inf"</span><span class="p">:</span> <span class="nb">bool</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">sub</span><span class="o">.</span><span class="n">Prediction</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()),</span>
-    <span class="s2">"标准差 &gt; 0"</span><span class="p">:</span> <span class="nb">bool</span><span class="p">(</span><span class="n">sub</span><span class="o">.</span><span class="n">Prediction</span><span class="o">.</span><span class="n">std</span><span class="p">()</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">),</span>
+    <span class="s2">"2,881 rows"</span><span class="p">:</span> <span class="nb">len</span><span class="p">(</span><span class="n">sub</span><span class="p">)</span> <span class="o">==</span> <span class="mi">2881</span><span class="p">,</span>
+    <span class="s2">"columns match sample"</span><span class="p">:</span> <span class="nb">list</span><span class="p">(</span><span class="n">sub</span><span class="o">.</span><span class="n">columns</span><span class="p">)</span> <span class="o">==</span> <span class="nb">list</span><span class="p">(</span><span class="n">sample</span><span class="o">.</span><span class="n">columns</span><span class="p">),</span>
+    <span class="s2">"timestamps match sample"</span><span class="p">:</span> <span class="nb">bool</span><span class="p">((</span><span class="n">sub</span><span class="o">.</span><span class="n">Timestamp</span> <span class="o">==</span> <span class="n">sample</span><span class="o">.</span><span class="n">Timestamp</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()),</span>
+    <span class="s2">"no NaN / Inf"</span><span class="p">:</span> <span class="nb">bool</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">sub</span><span class="o">.</span><span class="n">Prediction</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()),</span>
+    <span class="s2">"std &gt; 0"</span><span class="p">:</span> <span class="nb">bool</span><span class="p">(</span><span class="n">sub</span><span class="o">.</span><span class="n">Prediction</span><span class="o">.</span><span class="n">std</span><span class="p">()</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">),</span>
 <span class="p">}</span>
-<span class="n">display</span><span class="p">(</span><span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">(</span><span class="n">checks</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="s2">"通过"</span><span class="p">));</span> <span class="k">assert</span> <span class="nb">all</span><span class="p">(</span><span class="n">checks</span><span class="o">.</span><span class="n">values</span><span class="p">())</span>
+<span class="n">display</span><span class="p">(</span><span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">(</span><span class="n">checks</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="s2">"passed"</span><span class="p">));</span> <span class="k">assert</span> <span class="nb">all</span><span class="p">(</span><span class="n">checks</span><span class="o">.</span><span class="n">values</span><span class="p">())</span>
 <span class="n">bundle</span> <span class="o">=</span> <span class="n">joblib</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">"model.pkl"</span><span class="p">)</span>
-<span class="nb">print</span><span class="p">(</span><span class="s2">"model.pkl:"</span><span class="p">,</span> <span class="nb">list</span><span class="p">(</span><span class="n">bundle</span><span class="p">),</span> <span class="s2">"| 测试折模型数:"</span><span class="p">,</span> <span class="p">{</span><span class="n">m</span><span class="p">:</span> <span class="nb">len</span><span class="p">(</span><span class="n">v</span><span class="p">[</span><span class="s2">"models"</span><span class="p">])</span> <span class="k">for</span> <span class="n">m</span><span class="p">,</span> <span class="n">v</span> <span class="ow">in</span> <span class="n">bundle</span><span class="p">[</span><span class="s2">"models"</span><span class="p">]</span><span class="o">.</span><span class="n">items</span><span class="p">()})</span>
-<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"总运行时间 </span><span class="si">{</span><span class="p">(</span><span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">T0</span><span class="p">)</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">60</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2"> 分钟"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"model.pkl:"</span><span class="p">,</span> <span class="nb">list</span><span class="p">(</span><span class="n">bundle</span><span class="p">),</span> <span class="s2">"| test-fold models:"</span><span class="p">,</span> <span class="p">{</span><span class="n">m</span><span class="p">:</span> <span class="nb">len</span><span class="p">(</span><span class="n">v</span><span class="p">[</span><span class="s2">"models"</span><span class="p">])</span> <span class="k">for</span> <span class="n">m</span><span class="p">,</span> <span class="n">v</span> <span class="ow">in</span> <span class="n">bundle</span><span class="p">[</span><span class="s2">"models"</span><span class="p">]</span><span class="o">.</span><span class="n">items</span><span class="p">()})</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"total run time </span><span class="si">{</span><span class="p">(</span><span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">T0</span><span class="p">)</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">60</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2"> minutes"</span><span class="p">)</span>
 </pre></div>
 </div>
 </div>
@@ -9243,43 +9249,43 @@ a.anchor-link {
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>submission.csv：(2881, 2)，std=1.801e-03；model.pkl：3.1 MB
+<pre>submission.csv: (2881, 2), std=1.801e-03; model.pkl: 3.1 MB
 </pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>行数 = 2,881        True
-列名与 sample 一致     True
-时间戳与 sample 一致    True
-无 NaN / Inf       True
-标准差 &gt; 0           True
-Name: 通过, dtype: bool</pre>
+<pre>2,881 rows                 True
+columns match sample       True
+timestamps match sample    True
+no NaN / Inf               True
+std &gt; 0                    True
+Name: passed, dtype: bool</pre>
 </div>
 </div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>model.pkl: ['pipeline', 'models', 'hmm_params', 'feature_sets', 'postproc', 'train'] | 测试折模型数: {'lgb_esvn': 3, 'cat_full': 3, 'cat_esvn': 3}
-总运行时间 52.6 分钟
+<pre>model.pkl: ['pipeline', 'models', 'hmm_params', 'feature_sets', 'postproc', 'train'] | test-fold models: {'lgb_esvn': 3, 'cat_full': 3, 'cat_esvn': 3}
+total run time 61.2 minutes
 </pre>
 </div>
 </div>
 </div>
 </div>
 </div>
-<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=002fa0b6">
+<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=886dd82e">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
 <div class="jp-InputArea jp-Cell-inputArea"><div class="jp-InputPrompt jp-InputArea-prompt">
 </div><div class="jp-RenderedHTMLCommon jp-RenderedMarkdown jp-MarkdownOutput" data-mime-type="text/markdown">
-<h2 id="%E9%99%84%EF%BC%9A%E6%96%B9%E6%A1%88%E9%80%89%E6%8B%A9%E4%BE%9D%E6%8D%AE%EF%BC%88%E5%90%8C%E4%B8%80%E5%A5%97-5-%C3%97-90-%E5%A4%A9-purged-+-embargoed-%E5%88%87%E5%88%86%EF%BC%89">附：方案选择依据（同一套 5 × 90 天 purged + embargoed 切分）<a class="anchor-link" href="#%E9%99%84%EF%BC%9A%E6%96%B9%E6%A1%88%E9%80%89%E6%8B%A9%E4%BE%9D%E6%8D%AE%EF%BC%88%E5%90%8C%E4%B8%80%E5%A5%97-5-%C3%97-90-%E5%A4%A9-purged-+-embargoed-%E5%88%87%E5%88%86%EF%BC%89">¶</a></h2><p>由 <code>python -m gemini_idea.compare_segment_a train &amp;&amp; python -m gemini_idea.compare_segment_a eval</code> 生成（需要先运行 Row P 管线），只使用训练期标签。</p>
+<h2 id="Appendix:-model-selection-(same-5-x-90-day-purged-+-embargoed-split)">Appendix: model selection (same 5 x 90-day purged + embargoed split)<a class="anchor-link" href="#Appendix:-model-selection-(same-5-x-90-day-purged-+-embargoed-split)">¶</a></h2><p>Generated by <code>python -m gemini_idea.compare_segment_a train &amp;&amp; python -m gemini_idea.compare_segment_a eval</code> (requires running the Row P pipeline first); training-period labels only.</p>
 </div>
 </div>
 </div>
-</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=15741e6c">
+</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=c621c613">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
@@ -9300,20 +9306,20 @@ Name: 通过, dtype: bool</pre>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedHTMLCommon jp-RenderedMarkdown jp-OutputArea-output" data-mime-type="text/markdown" tabindex="0">
-<h1 id="%E6%9C%80%E7%BB%88-CV-%E5%AF%B9%E6%AF%94%EF%BC%9ARow-P-vs-segment_A%EF%BC%88%E5%90%8C%E4%B8%80%E5%A5%97-5-%E6%8A%98-purged-+-embargoed-%E5%88%87%E5%88%86%EF%BC%89">最终 CV 对比：Row P vs segment_A（同一套 5 折 purged + embargoed 切分）<a class="anchor-link" href="#%E6%9C%80%E7%BB%88-CV-%E5%AF%B9%E6%AF%94%EF%BC%9ARow-P-vs-segment_A%EF%BC%88%E5%90%8C%E4%B8%80%E5%A5%97-5-%E6%8A%98-purged-+-embargoed-%E5%88%87%E5%88%86%EF%BC%89">¶</a></h1><p>验证块：2025-07-23 → 2026-10-16，每折 90 天，purge 1 + embargo 96 根；只使用训练期标签，不读取 test.csv 的收盘价，不计算任何测试期分数。</p>
-<h2 id="F0%E2%80%93F4">F0–F4<a class="anchor-link" href="#F0%E2%80%93F4">¶</a></h2><table>
+<h1 id="Final-CV-comparison:-Row-P-vs-segment_A-(same-5-fold-purged-+-embargoed-split)">Final CV comparison: Row P vs segment_A (same 5-fold purged + embargoed split)<a class="anchor-link" href="#Final-CV-comparison:-Row-P-vs-segment_A-(same-5-fold-purged-+-embargoed-split)">¶</a></h1><p>Validation blocks: 2025-07-23 -&gt; 2026-10-16, 90 days per fold, purge 1 + embargo 96 bars; training-period labels only (test.csv closes are never read and no test-period score is computed).</p>
+<h2 id="F0-F4">F0-F4<a class="anchor-link" href="#F0-F4">¶</a></h2><table>
 <thead>
 <tr>
-<th>方案</th>
+<th>Pipeline</th>
 <th>F0</th>
 <th>F1</th>
 <th>F2</th>
 <th>F3</th>
 <th>F4</th>
-<th>均值</th>
-<th>标准差</th>
-<th>均值−标准差</th>
-<th>拼接 ρ</th>
+<th>Mean</th>
+<th>Std</th>
+<th>Mean - std</th>
+<th>Pooled rho</th>
 </tr>
 </thead>
 <tbody>
@@ -9342,7 +9348,7 @@ Name: 通过, dtype: bool</pre>
 <td>+0.0471</td>
 </tr>
 <tr>
-<td>50/50 标准化融合（Row P + segment_A）</td>
+<td>50/50 standardised blend (Row P + segment_A)</td>
 <td>+0.0703</td>
 <td>+0.0328</td>
 <td>+0.0584</td>
@@ -9355,14 +9361,14 @@ Name: 通过, dtype: bool</pre>
 </tr>
 </tbody>
 </table>
-<h2 id="F1%E2%80%93F4%EF%BC%88%E6%AF%8F%E6%8A%98%E7%9A%84%E8%9E%8D%E5%90%88-/-%E5%90%8E%E5%A4%84%E7%90%86%E9%80%89%E6%8B%A9%E5%8F%AA%E7%94%A8%E6%9B%B4%E6%97%A9%E6%8A%98%EF%BC%8C%E5%AE%8C%E5%85%A8-walk-forward%EF%BC%89">F1–F4（每折的融合 / 后处理选择只用更早折，完全 walk-forward）<a class="anchor-link" href="#F1%E2%80%93F4%EF%BC%88%E6%AF%8F%E6%8A%98%E7%9A%84%E8%9E%8D%E5%90%88-/-%E5%90%8E%E5%A4%84%E7%90%86%E9%80%89%E6%8B%A9%E5%8F%AA%E7%94%A8%E6%9B%B4%E6%97%A9%E6%8A%98%EF%BC%8C%E5%AE%8C%E5%85%A8-walk-forward%EF%BC%89">¶</a></h2><table>
+<h2 id="F1-F4-(each-fold's-blending-/-post-processing-choices-use-earlier-folds-only:-fully-walk-forward)">F1-F4 (each fold's blending / post-processing choices use earlier folds only: fully walk-forward)<a class="anchor-link" href="#F1-F4-(each-fold's-blending-/-post-processing-choices-use-earlier-folds-only:-fully-walk-forward)">¶</a></h2><table>
 <thead>
 <tr>
-<th>方案</th>
-<th>均值</th>
-<th>标准差</th>
-<th>均值−标准差</th>
-<th>拼接 ρ</th>
+<th>Pipeline</th>
+<th>Mean</th>
+<th>Std</th>
+<th>Mean - std</th>
+<th>Pooled rho</th>
 </tr>
 </thead>
 <tbody>
@@ -9381,7 +9387,7 @@ Name: 通过, dtype: bool</pre>
 <td>+0.0447</td>
 </tr>
 <tr>
-<td>50/50 标准化融合（Row P + segment_A）</td>
+<td>50/50 standardised blend (Row P + segment_A)</td>
 <td>+0.0373</td>
 <td>0.0125</td>
 <td>+0.0248</td>
@@ -9389,18 +9395,18 @@ Name: 通过, dtype: bool</pre>
 </tr>
 </tbody>
 </table>
-<h2 id="%E8%AF%B4%E6%98%8E">说明<a class="anchor-link" href="#%E8%AF%B4%E6%98%8E">¶</a></h2><ul>
-<li><strong>Row P</strong>：<code>gemini_idea</code> 管线（SEED = 42）。F1–F4 为 walk-forward 融合；F0 没有更早的折，使用先验权重、p = 1、不截顶、z 模式截断。</li>
-<li><strong>segment_A</strong>：main 分支 <code>btc_model/</code> 的 A3 模型（lgb_esvn / cat_full / cat_esvn，各 3 种子）按 Row P 的切分重训；后处理为原选中配置（Parkinson σ 截顶 2×、σ³、周末权重 λ = 1，walk-forward），标准化改为因果版本（除以上一个验证块的标准差）。各折使用的周末权重：[{}, {0: 0.9705622781468014, 1: 1.306078248449194}, {0: 1.063351272473623, 1: 0.6836219289215424}, {0: 1.0032425801333074, 1: 0.9539129825008197}, {0: 0.995594977268457, 1: 1.029799058102641}]。</li>
-<li><strong>50/50 融合</strong>：两个方案的输出各自除以上一个验证块输出的标准差（F0 用自身）后等权平均。</li>
-<li>两个方案的设计都曾在与这些验证块重叠的时期上做过选择（Row P 的 6 轮消融；segment_A 的 24 × 30 天折），因此两者的分数都带有一定的选择偏差，并非严格的样本外估计。</li>
+<h2 id="Notes">Notes<a class="anchor-link" href="#Notes">¶</a></h2><ul>
+<li><strong>Row P</strong>: the <code>gemini_idea</code> pipeline (SEED = 42). F1-F4 use walk-forward blending; F0 has no earlier fold and uses the prior weights, p = 1, no cap and z-mode clipping.</li>
+<li><strong>segment_A</strong>: the A3 model of <code>btc_model/</code> (lgb_esvn / cat_full / cat_esvn, 3 seeds each) retrained on Row P's split; post-processing is the originally selected configuration (Parkinson sigma capped at 2x, sigma^3, weekend weight lambda = 1, walk-forward) with causal normalisation (divide by the previous block's std). Weekend weights per fold: [{}, {0: 0.9705622781468014, 1: 1.306078248449194}, {0: 1.063351272473623, 1: 0.6836219289215424}, {0: 1.0032425801333074, 1: 0.9539129825008197}, {0: 0.995594977268457, 1: 1.029799058102641}].</li>
+<li><strong>50/50 blend</strong>: each pipeline's output is divided by the std of its output in the previous block (F0 uses its own), then averaged with equal weights.</li>
+<li>Both designs were chosen on periods that overlap these blocks (Row P's 6 ablation rounds; segment_A's 24 x 30-day folds), so both scores carry some selection bias and are not strictly out-of-sample.</li>
 </ul>
-<h2 id="segment_A-%E9%98%B2%E6%B3%84%E9%9C%B2%E5%AE%A1%E8%AE%A1">segment_A 防泄露审计<a class="anchor-link" href="#segment_A-%E9%98%B2%E6%B3%84%E9%9C%B2%E5%AE%A1%E8%AE%A1">¶</a></h2><ul>
-<li>未来篡改测试：15 项，mismatched_cols 全为 0：True；逐位一致：True；测试灵敏：True</li>
-<li>静态源码扫描（btc_model/features.py、es_vn.py）：features.py: 出现 .fit()（特征阶段不应拟合任何东西）；features.py: 出现 fillna（不允许任何填充，NaN 留给模型处理）</li>
-<li>确定性（同折同种子训练两次 lgb_esvn）：最大绝对差 8.3e-17（LightGBM 多线程求和顺序造成的浮点误差，≤ 1e-12，数值上可复现；segment_A 未开启 deterministic 模式）</li>
-<li>已修复：原 <code>es_vn.sigma()</code> / <code>postproc.sigma_table()</code> 的 <code>bfill()</code> 改为固定下限（只影响 2017 年预热期前 ~20 根，2018 年起的数值不变）；原 <code>postproc.fold_std_norm</code> 用整个窗口（含 test 全部 2,881 根）的预测标准差归一化，最终管线改用 <code>causal_fold_norm</code>（上一个窗口的标准差）。</li>
-<li>扫描仍报告的 <code>.fit()</code> 是 HMM 在 2018-01 → 2024-01 训练数据上的拟合（参数随后固定，早于所有验证期），<code>fillna(0.0)</code> 是 HMM 观测在预热期的常数填充，均不属于全局拟合 / 全局统计量填充。</li>
+<h2 id="segment_A-leakage-audit">segment_A leakage audit<a class="anchor-link" href="#segment_A-leakage-audit">¶</a></h2><ul>
+<li>Future-tampering tests: 15; all mismatched_cols == 0: True; bit-identical: True; test is sensitive: True</li>
+<li>Static source scan (btc_model/features.py, es_vn.py): features.py: found .fit() (nothing should be fitted at the feature stage); features.py: found fillna (no filling allowed; NaN is left to the model)</li>
+<li>Determinism (lgb_esvn trained twice on the same fold and seed): max abs difference 8.3e-17 (floating-point summation order of multi-threaded LightGBM; &lt;= 1e-12, numerically reproducible)</li>
+<li>Fixed: the <code>bfill()</code> in <code>es_vn.sigma()</code> / <code>postproc.sigma_table()</code> was replaced by a fixed floor (affects only ~20 warm-up bars in 2017; values from 2018 on are unchanged); <code>postproc.fold_std_norm</code> normalised by the std of the whole window (including all 2,881 test bars), so the final pipeline uses <code>causal_fold_norm</code> (std of the previous window) instead.</li>
+<li>The <code>.fit()</code> still reported by the scan is the HMM fit on 2018-01 -&gt; 2024-01 training data (parameters frozen afterwards, before every validation period); <code>fillna(0.0)</code> is a constant fill of the HMM inputs during warm-up. Neither is a global fit or a global-statistic fill.</li>
 </ul>
 </div>
 </div>

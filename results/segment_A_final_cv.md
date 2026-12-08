@@ -1,21 +1,21 @@
-# segment_A（最终方案）—— 24 × 30 天新鲜度对齐验证
+# segment_A (final model) -- 24 x 30-day freshness-aligned validation
 
-每折训练截至该折开始前 1 小时；第 6–17 折为原设计的选择集，第 18–23 折为确认集。
+Each fold trains on data up to 1 hour before the fold starts; folds 6-17 are the selection set, folds 18-23 the confirmation set.
 
-| 阶段 | 第 6–17 折均值 | 标准差 | 均值−标准差 | 第 18–23 折均值 | 全 24 折均值 | 正折 |
+| Stage | Folds 6-17 mean | Std | Mean - std | Folds 18-23 mean | All 24 folds mean | Positive folds |
 |---|---|---|---|---|---|---|
-| z 空间 | +0.0449 | 0.0195 | +0.0254 | +0.0172 | +0.0365 | 24/24 |
-| × σ^p | +0.0576 | 0.0183 | +0.0393 | +0.0262 | +0.0509 | 23/24 |
-| 最终（+周末权重） | +0.0587 | 0.0174 | +0.0414 | +0.0286 | +0.0521 | 23/24 |
+| z-space (equal-weight blend) | +0.0449 | 0.0195 | +0.0254 | +0.0172 | +0.0365 | 24/24 |
+| x sigma^p | +0.0576 | 0.0183 | +0.0393 | +0.0262 | +0.0509 | 23/24 |
+| final (+ weekend weights) | +0.0587 | 0.0174 | +0.0414 | +0.0286 | +0.0521 | 23/24 |
 
-逐折（最终）：F0 +0.0625，F1 +0.0922，F2 +0.0852，F3 +0.0050，F4 +0.0460，F5 +0.0827，F6 +0.0277，F7 +0.0379，F8 +0.0441，F9 +0.0783，F10 +0.0786，F11 +0.0852，F12 +0.0412，F13 +0.0535，F14 +0.0643，F15 +0.0625，F16 +0.0710，F17 +0.0606，F18 +0.0159，F19 +0.0039，F20 +0.0649，F21 -0.0027，F22 +0.0613，F23 +0.0286
+Per fold (final): F0 +0.0625, F1 +0.0922, F2 +0.0852, F3 +0.0050, F4 +0.0460, F5 +0.0827, F6 +0.0277, F7 +0.0379, F8 +0.0441, F9 +0.0783, F10 +0.0786, F11 +0.0852, F12 +0.0412, F13 +0.0535, F14 +0.0643, F15 +0.0625, F16 +0.0710, F17 +0.0606, F18 +0.0159, F19 +0.0039, F20 +0.0649, F21 -0.0027, F22 +0.0613, F23 +0.0286
 
-测试折周末权重：周末 ×1.776，工作日 ×0.892
+Weekend weights used for the test fold: weekend x1.776, weekday x0.892
 
-与 Row P 在同一套 5 × 90 天切分上的对比见 `results/final_cv_comparison.md`。
+The comparison with Row P on the same 5 x 90-day split is in `results/final_cv_comparison.md`.
 
-## 防泄露审计
+## Leakage audit
 
-- 未来篡改测试 15 项：mismatched_cols 全为 0 = True，逐位一致 = True，测试灵敏 = True
-- 静态扫描：features.py: 出现 .fit()（特征阶段不应拟合任何东西）；features.py: 出现 fillna（不允许任何填充，NaN 留给模型处理）（`.fit()` 为 HMM 在 2024-01 前训练数据上的拟合，`fillna(0.0)` 为 HMM 观测预热期的常数填充）
-- 确定性：两次训练最大绝对差 2.8e-17
+- Future-tampering tests (15): all mismatched_cols == 0 = True, bit-identical = True, test is sensitive = True
+- Static scan: features.py: found .fit() (nothing should be fitted at the feature stage); features.py: found fillna (no filling allowed; NaN is left to the model) (`.fit()` is the HMM fit on training data before 2024-01; `fillna(0.0)` is a constant fill of the HMM inputs during warm-up)
+- Determinism: max abs difference between two training runs 2.8e-17
