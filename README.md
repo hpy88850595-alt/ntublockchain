@@ -55,7 +55,7 @@ OHLCV (train + test concatenated in time order) --> 156 causal features + sigma 
 | Exponential smoothing (ES) | 24 | EWM smoothing of 8 noisy single-bar features (half-lives 1 hour / 4 hours / 1 day) | Raises the signal-to-noise ratio of very noisy inputs |
 | Volatility-normalised (VN) | 14 | Multi-horizon returns, MA deviations and EMA crossovers divided by sigma x sqrt(w) | Makes trend features comparable across calm and volatile regimes |
 
-The definition, model usage and importance of every feature are listed in the appendix at the end of this document (`docs/features_en.md`).
+The definition, model usage and importance of every feature are listed in [`docs/features_en.md`](docs/features_en.md).
 
 ## 5. Models
 
