@@ -19,7 +19,8 @@ Kaggle 课程竞赛 *SC6117 Assignment: Crypto Forecasting* 的建模代码、�
 | [`notebook.ipynb`](notebook.ipynb) | **端到端复现**：从 `train.csv.zip` / `test.csv` 开始，因子 → 防泄露审计 → 训练 → 后处理 → 提交（已运行，含输出） |
 | `submission.csv` | 最终提交（2,881 行，`Timestamp,Prediction`，无 NaN / Inf） |
 | `model.pkl` | 测试折的全部模型（3 模型 × 3 种子）、HMM 参数、标准化常数、σ 缩放与周末权重 |
-| `README.pdf` | 本文档的 PDF 版（由 `python btc_model/make_submission_zip.py` 从 README.md 生成） |
+| `notebook.html` | notebook 的 HTML 导出（含全部输出） |
+| `README.pdf` | 本文档 + 全部 156 个因子定义的 PDF 版（由 `python btc_model/make_submission_zip.py` 生成，该脚本同时按作业要求打包 `<Matric>.zip`） |
 | [`results/final_cv_comparison.md`](results/final_cv_comparison.md) | 方案选择依据：segment_A vs Row P vs 50/50 融合（同一套 CV 切分） |
 | [`results/segment_A_final_cv.md`](results/segment_A_final_cv.md) | segment_A 在 24 × 30 天验证折上的结果与防泄露审计 |
 
@@ -144,7 +145,7 @@ python -m gemini_idea.compare_segment_a audit && python -m gemini_idea.compare_s
 ```
 .
 ├── notebook.ipynb           # 最终方案 segment_A 端到端流程（已运行，含输出）
-├── submission.csv / model.pkl / README.pdf
+├── notebook.html / submission.csv / model.pkl / README.pdf
 ├── btc_model/               # segment_A
 │   ├── final_pipeline.py    # 端到端流水线（notebook 逐步调用）
 │   ├── build_final_notebook.py  # 生成 / 执行 notebook.ipynb
@@ -157,7 +158,7 @@ python -m gemini_idea.compare_segment_a audit && python -m gemini_idea.compare_s
 │   ├── fresh_blend.py / planb.py / dropfeat.py / final_variant.py   # 开发期实验
 │   ├── importance.py / perm_importance.py / perm_report.py          # 因子重要性
 │   ├── factor_doc.py        # 生成 docs/segment_A_模型与因子说明.md
-│   └── make_submission_zip.py   # 生成 README.pdf 并打包提交用 zip
+│   └── make_submission_zip.py   # 生成 README.pdf、notebook.html，按作业要求打包 <Matric>.zip
 ├── gemini_idea/             # 备选方案 Row P 与同切分对比脚本（compare_segment_a.py）
 ├── notebooks/row_p_pipeline.ipynb       # Row P 端到端流程（已运行，含输出）
 ├── docs/segment_A_模型与因子说明.md      # 模型、流水线与全部因子说明

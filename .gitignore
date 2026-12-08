@@ -15,4 +15,5 @@ __pycache__/
 *.pyc
 
 # 打包生成的提交 zip
-SC6117_*.zip
+/*.zip
+!/train.csv.zip

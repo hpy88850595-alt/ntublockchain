@@ -54,10 +54,15 @@ SEG = json.load(open(ROOT / "results" / "segment_selected.json"))
 
 # ---------------------------------------------------------------------------
 def prepare_data():
+    """准备 data/train.csv：优先解压 train.csv.zip；若只有根目录下的 train.csv（如 Kaggle 原始下载），直接复制。"""
     if not (ROOT / "data" / "train.csv").exists():
         (ROOT / "data").mkdir(exist_ok=True)
-        with zipfile.ZipFile(ROOT / "train.csv.zip") as z:
-            z.extract("train.csv", ROOT / "data")
+        if (ROOT / "train.csv.zip").exists():
+            with zipfile.ZipFile(ROOT / "train.csv.zip") as z:
+                z.extract("train.csv", ROOT / "data")
+        else:
+            import shutil
+            shutil.copy(ROOT / "train.csv", ROOT / "data" / "train.csv")
     print("data/train.csv 就绪")
 
 
